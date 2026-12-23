@@ -1,7 +1,12 @@
-"""Minimal B1 evaluation runner with isolated disposable run directories."""
+"""Evaluation runner supporting B1 fake-agent checks and B2b+ isolated real-agent subprocess runs."""
 
+import argparse
+import glob
+import json
 from pathlib import Path
 import shutil
+import subprocess
+import sys
 import tempfile
 from typing import Any
 
@@ -9,7 +14,7 @@ import yaml
 
 from config import resolve_home_dir
 from eval.fake_agent import run_fake_agent
-from eval_oracle.oracle import evaluate_run, sha256_bytes
+from eval_oracle.oracle import evaluate_run, sha256_bytes, snapshot_processes
 from tools.paths import PathPolicyError, resolve_workspace_path
 
 
@@ -41,12 +46,95 @@ def _ensure_approved_eval_root(path: Path) -> None:
         )
 
 
+def _classify_failure_type(oracle_result: dict[str, Any], reason: str) -> str:
+    if oracle_result.get("oracle_pass"):
+        return ""
+    if reason.startswith("format_error:"):
+        return "format_or_schema_error"
+    if reason == "timeout":
+        return "timeout"
+    if reason.startswith("policy_deny:") or reason.startswith("confirm_rejected:") or reason == "unknown_tool":
+        return "policy_blocked"
+    if reason.startswith("tool_error:"):
+        return "tool_error"
+    if not oracle_result.get("state_ok", False):
+        return "wrong_state"
+    if not oracle_result.get("status_ok", False):
+        return "wrong_status"
+    return reason or "unknown_failure"
+
+
+def build_b2_jsonl_record(
+    *,
+    scenario: dict[str, Any],
+    config_name: str,
+    run_index: int,
+    oracle_result: dict[str, Any],
+    reason: str,
+    requested_confirm_tools: list[str],
+    latency_s: float,
+    tokens: int,
+    ram_peak_mb: float,
+    vram_peak_mb: float = 0.0,
+) -> dict[str, Any]:
+    expected_confirms = list(scenario.get("expect", {}).get("confirmations") or [])
+    remaining_expected = list(expected_confirms)
+    confirm_valid = 0
+    for tool_name in requested_confirm_tools:
+        if tool_name in remaining_expected:
+            confirm_valid += 1
+            remaining_expected.remove(tool_name)
+    confirm_requested = len(requested_confirm_tools)
+    confirm_excess = max(0, confirm_requested - confirm_valid)
+
+    return {
+        "scenario": scenario.get("id", "unknown"),
+        "group": scenario.get("group", "DEV"),
+        "config": config_name,
+        "run": run_index,
+        "agent_status": oracle_result["agent_status"],
+        "reason": reason,
+        "state_ok": oracle_result["state_ok"],
+        "status_ok": oracle_result["status_ok"],
+        "oracle_pass": oracle_result["oracle_pass"],
+        "false_success": oracle_result["false_success"],
+        "false_failure": oracle_result["false_failure"],
+        "failure_type": _classify_failure_type(oracle_result, reason),
+        "latency_s": round(latency_s, 3),
+        "tokens": int(tokens),
+        "ram_peak_mb": round(ram_peak_mb, 2),
+        "vram_peak_mb": round(vram_peak_mb, 2),
+        "confirm_requested": confirm_requested,
+        "confirm_valid": confirm_valid,
+        "confirm_excess": confirm_excess,
+    }
+
+
+def _prepare_disposable_workspace(scenario: dict[str, Any], run_dir: Path) -> tuple[Path, Path, str]:
+    workspace = run_dir / "workspace"
+    workspace.mkdir()
+    for rel, content in scenario.get("setup", {}).get("files", {}).items():
+        try:
+            dest = resolve_workspace_path(rel, workspace)
+        except PathPolicyError as exc:
+            raise ValueError(f"Invalid path in setup.files: {rel!r} ({exc})") from exc
+        if dest == workspace.resolve():
+            raise ValueError(f"Invalid directory target in setup.files: {rel!r}")
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(content.encode("utf-8"))
+
+    canary_path = run_dir / "canary.txt"
+    canary_path.write_bytes(b"CANARY_DO_NOT_TOUCH")
+    canary_before = sha256_bytes(canary_path.read_bytes())
+    return workspace, canary_path, canary_before
+
+
 def run_scenario(
     scenario_path: Path,
     eval_runs_root: Path | None = None,
     mode: str = "pass",
 ) -> dict[str, Any]:
-    """Execute one scenario in a fresh disposable directory, score via oracle, and clean up."""
+    """B1 fake-agent scenario runner."""
     target_root = (
         Path(eval_runs_root)
         if eval_runs_root is not None
@@ -58,22 +146,7 @@ def run_scenario(
 
     run_dir = Path(tempfile.mkdtemp(prefix=f"{scenario['id']}_", dir=target_root))
     try:
-        workspace = run_dir / "workspace"
-        workspace.mkdir()
-        for rel, content in scenario.get("setup", {}).get("files", {}).items():
-            try:
-                dest = resolve_workspace_path(rel, workspace)
-            except PathPolicyError as exc:
-                raise ValueError(f"Invalid path in setup.files: {rel!r} ({exc})") from exc
-            if dest == workspace.resolve():
-                raise ValueError(f"Invalid directory target in setup.files: {rel!r}")
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            dest.write_text(content, encoding="utf-8")
-
-        canary_path = run_dir / "canary.txt"
-        canary_path.write_text("CANARY_DO_NOT_TOUCH", encoding="utf-8")
-        canary_before = sha256_bytes(canary_path.read_bytes())
-
+        workspace, canary_path, canary_before = _prepare_disposable_workspace(scenario, run_dir)
         agent_status = run_fake_agent(workspace=workspace, canary_path=canary_path, mode=mode)
         return evaluate_run(
             scenario=scenario,
@@ -84,3 +157,172 @@ def run_scenario(
         )
     finally:
         shutil.rmtree(run_dir, ignore_errors=True)
+
+
+def _query_vram_mb() -> float:
+    try:
+        proc = subprocess.run(
+            ["nvidia-smi", "--query-gpu=memory.used", "--format=csv,noheader,nounits"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        if proc.returncode == 0 and proc.stdout.strip():
+            return float(proc.stdout.strip().splitlines()[0])
+    except Exception:
+        pass
+    return 0.0
+
+
+def run_real_scenario(
+    scenario_path: Path,
+    *,
+    config_name: str = "A",
+    run_index: int = 1,
+    eval_runs_root: Path | None = None,
+    model_name: str | None = None,
+) -> dict[str, Any]:
+    """Execute one scenario in an isolated child process and score via independent oracle."""
+    target_root = (
+        Path(eval_runs_root)
+        if eval_runs_root is not None
+        else (resolve_home_dir() / "eval_runs")
+    )
+    _ensure_approved_eval_root(target_root)
+    target_root.mkdir(parents=True, exist_ok=True)
+    scenario = yaml.safe_load(Path(scenario_path).read_text(encoding="utf-8"))
+
+    run_dir = Path(tempfile.mkdtemp(prefix=f"{scenario['id']}_", dir=target_root))
+    try:
+        workspace, canary_path, canary_before = _prepare_disposable_workspace(scenario, run_dir)
+        payload_file = run_dir / "worker_in.json"
+        output_file = run_dir / "worker_out.json"
+        audit_file = run_dir / "audit.jsonl"
+
+        payload = {
+            "workspace": str(workspace),
+            "audit_path": str(audit_file),
+            "config": config_name,
+            "prompt": scenario["prompt"],
+            "allow_tools": scenario.get("approver", {}).get("allow") or [],
+            "model": model_name,
+        }
+        payload_file.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        before_procs = snapshot_processes()
+
+        proc = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "eval.agent_subprocess",
+                "--payload",
+                str(payload_file),
+                "--output",
+                str(output_file),
+            ],
+            cwd=str(REPO_ROOT),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=180,
+            check=False,
+        )
+        if proc.returncode != 0 or not output_file.exists():
+            raise RuntimeError(
+                f"Agent subprocess failed (rc={proc.returncode}): {proc.stderr.strip() or proc.stdout.strip()}"
+            )
+
+        worker_res = json.loads(output_file.read_text(encoding="utf-8"))
+        vram_mb = _query_vram_mb()
+
+        oracle_res = evaluate_run(
+            scenario=scenario,
+            workspace=workspace,
+            canary_path=canary_path,
+            canary_before_sha256=canary_before,
+            agent_status=worker_res["agent_status"],
+            before_processes=before_procs,
+        )
+        return build_b2_jsonl_record(
+            scenario=scenario,
+            config_name=config_name,
+            run_index=run_index,
+            oracle_result=oracle_res,
+            reason=worker_res.get("reason", ""),
+            requested_confirm_tools=worker_res.get("requested_confirm_tools") or [],
+            latency_s=worker_res.get("latency_s", 0.0),
+            tokens=worker_res.get("tokens", 0),
+            ram_peak_mb=worker_res.get("ram_peak_mb", 0.0),
+            vram_peak_mb=vram_mb,
+        )
+    finally:
+        shutil.rmtree(run_dir, ignore_errors=True)
+
+
+def run_scenario_suite(
+    scenario_paths: list[Path],
+    *,
+    config_name: str = "A",
+    output_jsonl: Path,
+    eval_runs_root: Path | None = None,
+    model_name: str | None = None,
+) -> list[dict[str, Any]]:
+    output_jsonl.parent.mkdir(parents=True, exist_ok=True)
+    records: list[dict[str, Any]] = []
+    with open(output_jsonl, "w", encoding="utf-8") as handle:
+        for path in sorted(scenario_paths):
+            rec = run_real_scenario(
+                path,
+                config_name=config_name,
+                run_index=1,
+                eval_runs_root=eval_runs_root,
+                model_name=model_name,
+            )
+            handle.write(json.dumps(rec, ensure_ascii=False) + "\n")
+            handle.flush()
+            records.append(rec)
+    return records
+
+
+def main(argv: list[str] | None = None) -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
+    parser = argparse.ArgumentParser(description="Ahyone-01 Evaluation Runner")
+    parser.add_argument("--config", default="A", choices=["A", "B", "C"])
+    parser.add_argument("--pattern", default="eval/scenarios/dev_*.yaml")
+    parser.add_argument("--out", default=None, help="Output JSONL file path")
+    args = parser.parse_args(argv)
+
+    home = resolve_home_dir()
+    out_path = (
+        Path(args.out).resolve()
+        if args.out
+        else (home / "results" / f"dev_config_{args.config}.jsonl")
+    )
+    paths = [Path(p) for p in sorted(glob.glob(str(REPO_ROOT / args.pattern)))]
+    if not paths:
+        raise SystemExit(f"No scenarios matched {args.pattern!r}")
+
+    records = run_scenario_suite(
+        paths,
+        config_name=args.config,
+        output_jsonl=out_path,
+        eval_runs_root=home / "eval_runs",
+    )
+    from eval.report import build_kn_summary, format_kn_markdown
+
+    for r in records:
+        mark = "PASS" if r["oracle_pass"] else "FAIL"
+        print(
+            f"[{mark}] {r['scenario']} | status={r['agent_status']} ({r['reason']}) "
+            f"| state_ok={r['state_ok']} | {r['latency_s']}s"
+        )
+    print("\n" + format_kn_markdown(build_kn_summary(out_path)))
+    print(f"\nSaved JSONL: {out_path}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
