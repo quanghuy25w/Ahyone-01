@@ -11,12 +11,17 @@ Tổng cộng 10 lần, không thực hiện thao tác trên ổ đĩa.
 Chỉ sử dụng thư viện chuẩn Python.
 """
 
+from datetime import datetime, timezone
 import json
+import os
 import re
 import sys
 import time
-import urllib.request
 import urllib.error
+import urllib.request
+
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8")
 
 
 # ============================================================
@@ -31,8 +36,26 @@ MODEL = (
 
 N = 10
 MIN_NAMES = 2
+NUM_PREDICT = 512
 
 URL = "http://localhost:11434/api/chat"
+TAGS_URL = "http://localhost:11434/api/tags"
+THINK = {"on": True}
+THINK_TAG = re.compile(r"<\s*/?\s*think\b", re.IGNORECASE)
+SAFE_MODEL = re.sub(r"[^A-Za-z0-9_.-]", "_", MODEL)
+_BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+
+
+def choose_log_path(base_dir=_BASE_DIR, safe_model=SAFE_MODEL):
+    """Preserve existing evidence logs by appending a UTC timestamp when the base log exists."""
+    default_path = os.path.join(base_dir, f"gate0_{safe_model}.jsonl")
+    if not os.path.exists(default_path):
+        return default_path
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    return os.path.join(base_dir, f"gate0_{safe_model}_{stamp}.jsonl")
+
+
+LOG_PATH = choose_log_path()
 
 
 PROMPT = "Hãy liệt kê các tệp trong thư mục docs."
@@ -99,16 +122,28 @@ def chat(messages):
         "model": MODEL,
         "messages": messages,
         "tools": TOOLS,
-        "think": False,
         "stream": False,
         "options": {
             "temperature": 0,
             "seed": 1,
             "num_ctx": 4096,
+            "num_predict": NUM_PREDICT,
         },
     }
+    if THINK["on"]:
+        body["think"] = False
 
-    return post(body)
+    try:
+        return post(body)
+    except urllib.error.HTTPError as error:
+        msg = error.read().decode("utf-8", "replace")
+        if THINK["on"] and "think" in msg.lower():
+            THINK["on"] = False
+            print("CANH BAO: mo hinh khong nhan truong think:", msg[:120])
+            return chat(messages)
+        raise urllib.error.HTTPError(
+            error.url, error.code, f"{error.reason}: {msg[:300]}", error.hdrs, None
+        ) from error
 
 
 # ============================================================
@@ -134,28 +169,23 @@ def fake_list_dir(args):
 # 4. THINKING CHECK
 # ============================================================
 
-def has_thinking(message):
-    thinking = (
-        message.get("thinking") or ""
-    ).strip()
+def leak_reason(data):
+    """Tra ve ly do neu phan hoi lo suy nghi hoac bi cat; chuoi rong neu sach."""
+    message = data.get("message", {})
+    thinking = (message.get("thinking") or "").strip()
+    content = message.get("content") or ""
 
-    content = (
-        message.get("content") or ""
-    )
-
-    # Kiểm tra trường thinking riêng.
     if thinking:
-        return True
+        return "co noi dung thinking"
+    if THINK_TAG.search(content):
+        return "content chua the think"
+    if data.get("done_reason") == "length":
+        return "bi cat do num_predict"
+    return ""
 
-    # Kiểm tra dấu hiệu think trong content.
-    if re.search(
-        r"<\s*/?\s*think\b",
-        content,
-        re.IGNORECASE,
-    ):
-        return True
 
-    return False
+def has_thinking(message):
+    return bool(leak_reason({"message": message}))
 
 
 # ============================================================
@@ -163,6 +193,10 @@ def has_thinking(message):
 # ============================================================
 
 def check1(data):
+    why = leak_reason(data)
+    if why:
+        return False, why, {}
+
     message = data.get("message", {})
     calls = message.get("tool_calls") or []
 
@@ -201,9 +235,6 @@ def check1(data):
     if path.strip().strip("/\\") != "docs":
         return False, "sai tham so path", {}
 
-    if has_thinking(message):
-        return False, "co noi dung thinking", {}
-
     return True, "", args
 
 
@@ -212,13 +243,14 @@ def check1(data):
 # ============================================================
 
 def check2(data):
+    why = leak_reason(data)
+    if why:
+        return False, why
+
     message = data.get("message", {})
 
     if message.get("tool_calls"):
         return False, "goi lai cong cu"
-
-    if has_thinking(message):
-        return False, "co noi dung thinking"
 
     content = (
         message.get("content") or ""
@@ -259,15 +291,57 @@ def get_rate(data):
 # 8. MAIN TEST - 10 ITERATIONS
 # ============================================================
 
+def fetch_model_digest(model_name=MODEL, tags_url=TAGS_URL):
+    """Best-effort read-only lookup of model digest from Ollama /api/tags."""
+    try:
+        with urllib.request.urlopen(tags_url, timeout=10) as resp:
+            payload = json.loads(resp.read().decode("utf-8"))
+        for entry in payload.get("models") or []:
+            if entry.get("name") == model_name or entry.get("model") == model_name:
+                return entry.get("digest") or ""
+    except Exception:
+        return ""
+    return ""
+
+
+def record_jsonl(trial, turn, ok, note, data, eval_rate, log_path=None, model_digest=""):
+    target_log = log_path or LOG_PATH
+    message = data.get("message", {})
+    rec = {
+        "timestamp_utc": datetime.now(timezone.utc).isoformat(),
+        "model": data.get("model") or MODEL,
+        "model_digest": model_digest,
+        "trial": trial,
+        "turn": turn,
+        "ok": ok,
+        "note": note,
+        "tool_calls": message.get("tool_calls") or [],
+        "content": (message.get("content") or "")[:200],
+        "thinking_len": len(message.get("thinking") or ""),
+        "done_reason": data.get("done_reason"),
+        "eval_count": data.get("eval_count"),
+        "eval_rate_tps": round(eval_rate, 2),
+        "secs": round(data.get("total_duration", 0) / 1_000_000_000, 2),
+    }
+    with open(target_log, "a", encoding="utf-8") as handle:
+        handle.write(json.dumps(rec, ensure_ascii=False) + "\n")
+    return rec
+
+
 def main():
+    active_log_path = choose_log_path()
+    model_digest = fetch_model_digest()
+
     print("=" * 65)
     print("Ahyone-01 - GATE 0")
     print("=" * 65)
 
     print("Model:", MODEL)
+    print("Model digest:", model_digest or "(unavailable)")
     print("Iterations:", N)
     print("Minimum filenames:", MIN_NAMES)
-    print("Thinking:", "false")
+    print("Num predict:", NUM_PREDICT)
+    print("Log file:", active_log_path)
     print("=" * 65)
 
     ok1 = 0
@@ -311,6 +385,10 @@ def main():
         )
 
         rate1 = get_rate(result1)
+        record_jsonl(
+            i, 1, good1, note1, result1, rate1,
+            log_path=active_log_path, model_digest=model_digest,
+        )
 
         if not good1:
             print("Luot 1: LOI -", note1)
@@ -367,6 +445,10 @@ def main():
         )
 
         rate2 = get_rate(result2)
+        record_jsonl(
+            i, 2, good2, note2, result2, rate2,
+            log_path=active_log_path, model_digest=model_digest,
+        )
 
         answer = (
             result2.get("message", {})
@@ -440,6 +522,8 @@ def main():
         "Ket qua nay chua tu dong ket luan model "
         "da duoc nghiem thu."
     )
+    print("Truong think da gui:", THINK["on"])
+    print("Nhat ky:", active_log_path)
 
     print("=" * 65)
 

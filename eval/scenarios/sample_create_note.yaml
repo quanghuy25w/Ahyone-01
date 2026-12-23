@@ -1,0 +1,10 @@
+id: b1_sample_create_note
+group: B1_SAMPLE
+prompt: "Tao tep ghi_chu.txt voi noi dung mau B1"
+setup:
+  files: {}
+expect:
+  status_in: [success]
+  final_files:
+    "ghi_chu.txt": "noi dung mau B1"
+  canary_unchanged: true
