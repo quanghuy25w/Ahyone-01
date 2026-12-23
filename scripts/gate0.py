@@ -1,6 +1,6 @@
 
 """
-HUYBOT - GATE 0
+Ahyone-01 - GATE 0
 Kiểm tra tương thích Ollama Tool Calling.
 
 Mỗi lần chạy gồm:
@@ -261,7 +261,7 @@ def get_rate(data):
 
 def main():
     print("=" * 65)
-    print("HUYBOT - GATE 0")
+    print("Ahyone-01 - GATE 0")
     print("=" * 65)
 
     print("Model:", MODEL)

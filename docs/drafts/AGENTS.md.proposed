@@ -1,0 +1,139 @@
+# AGENTS.md — AHYONE-01 Engineering & Governance Rules
+
+> **Baseline Synchronization:** Aligned with `docs/Ahyone_Dac_ta_trien_khai_v1_3_1-draft.docx` (`v1.3.1-draft`, working technical draft) via `Ahyone_Dac_ta.md`, reconciled against `docs/reference/AHYONE-01_Master_Engineering_Specification.md` and Task 02B owner directives (24/12/2026).
+> Keep this file concise and well below Antigravity's 24,000-byte per-file limit (`DOCX §0.3`, `App. C.3`). Detailed contracts belong in `Ahyone_Dac_ta.md`.
+
+## 1. Project Identity and Workspace
+
+- **Project:** `AHYONE-01` — local Windows AI Agent (*"Xây dựng AI Agent cục bộ hỗ trợ cá nhân hóa và tự động hóa công việc trên máy tính cá nhân"*), single-student graduation thesis.
+- **Primary Interface:** Vietnamese CLI (`cli.py`, handling Vietnamese & English naturally; English code/identifiers). **Do not** convert AHYONE-01 into a web app, tray HUD, or GUI without explicit owner approval.
+- **Workspace Root:** `D:\DA\Ahyone-01` (`origin`: `https://github.com/quanghuy25w/Ahyone-01.git`).
+- **Observed Machine Environment (24/12/2026):** Windows 10 Pro (`10.0.19045`), Python `3.11.9` (`.venv`), Git `2.56.0.windows.2`, Ollama `0.40.25` (`D:\downloads\Ollama\App\ollama.exe`), `OLLAMA_MODELS=D:\downloads\Ollama\Models`, `D:` on NVMe Micron SSD (~174.8 GB free), `E:` internal WDC HDD, RTX 3050 4 GB VRAM, 16 GB RAM. *(Note: Master Spec §4 cites `10.0.26200` and external 2.5" HDD — reconcile with owner if target hardware changed.)*
+- **No Hardcoded User Paths in Code:** Resolve runtime data root via CLI flag, environment variable (`Ahyone-01_HOME` per current DOCX draft; `UNRESOLVED` proposal to normalize to `AHYONE_HOME`), or `config.py` defaults.
+
+## 2. Role and Authority (Student vs. Antigravity)
+
+- **Project Owner (Student):** Sole owner of thesis scope, specification approvals, architecture changes, risk/taint/threshold lock-ins, milestone transitions (`docs/decisions.md`), acceptance sign-off, and all Ollama model operations (`DOCX §0.3`).
+- **Antigravity (Coding Assistant):** Reads specifications before every task; plans strictly within the assigned milestone; writes code and tests; executes real checks; diagnoses failures; reports verbatim evidence. **Never** self-authorizes scope expansion, architecture redesigns, milestone transitions, or model changes (even though Master Spec §1 urges immediate autonomous scaffolding — DOCX §0.3 governance takes precedence).
+
+## 3. Document Authority and Conflict Resolution
+
+- **Proposed Hierarchy (UNAPPROVED PROPOSAL — awaiting owner sign-off in `docs/decisions.md`):**
+  1. **Direct, Explicit Owner Decisions & Approved Decision Records (`docs/decisions.md`):** Binding authority for scope, gates, thresholds, and conflict resolutions.
+  2. **Product Vision (`docs/reference/AHYONE-01_Master_Engineering_Specification.md`):** Defines thesis vision and long-term architectural proposals; additions/conflicts vs. the technical baseline remain `NEW_PROPOSAL` / `CONFLICT` until explicitly approved.
+  3. **Working Technical Baseline (`docs/Ahyone_Dac_ta_trien_khai_v1_3_1-draft.docx`, `v1.3.1-draft` — *working draft, not formally approved*):** Governs concrete contracts, `R0–R3`, Configs `A/B/C`, 5 statuses, `eval_oracle/`, and `B0–B8` unless superseded by owner decision.
+  4. **Synchronized Markdown Specification (`Ahyone_Dac_ta.md`):** Navigational companion synchronized from the DOCX (root path vs `docs/spec/Ahyone-01_Dac_ta.md` open for decision).
+  5. **Operational Governance (`AGENTS.md`):** Enforces workflow and coding constraints; cannot redefine product scope or override the specification.
+- **Conflict Rule:** Preserve the current DOCX technical baseline unless the owner explicitly approves a change. Never merge `DỰ KIẾN`, `CHỜ CHỐT`, `CHỜ GIẢNG VIÊN`, `MỞ RỘNG`, or unapproved Master Spec proposals into core scope.
+
+## 4. Product Objectives and Scope Control
+
+- **Active Core Scope (`DOCX §1–§2`):**
+  1. Workspace-sandboxed file operations (`list_dir`, `read_file`, `search_text`, `write_file`, `delete_file`, `move_file`).
+  2. Notepad automation via `pywinauto` (`backend="uia"`), restricted to agent-spawned PIDs.
+  3. Deterministic `R0–R3` risk policy, parameter escalation, and normalized HITL confirmation.
+  4. Independent Config C postconditions (`agent/verify.py`) and 5 result statuses.
+  5. Independent evaluation harness (`eval/`) and isolated oracle (`eval_oracle/`).
+  6. Fixed-attribute SQLite user profile (`agent/memory.py`) with `candidate` → `confirmed` consent and hard delete (`VACUUM`).
+- **Permanent Non-Goals (`DOCX §2`):** RAG, OCR/VLM, wake word, Calculator or Windows apps other than Notepad, `shell`/`exec`/`eval`, automatic habit learning, automatic retry of side-effecting actions, arbitrary GUI/game control.
+- **Quarantined Extensions & Master Spec Additions (DO NOT IMPLEMENT WITHOUT EXPLICIT APPROVAL):**
+  - *DOCX Extensions (`MỞ RỘNG` X1–X7, `DOCX §19`, gated behind advisor + M1/M2):* Streaming, `/model` & `/config`, `web_search`, read-only Playwright, push-to-talk voice, send-only Telegram, Linux core.
+  - *Master Spec Unapproved Proposals / Conflicts (`docs/reference/AHYONE-01_Master_Engineering_Specification.md`):* `core/`/`providers/`/`automation/`/`system/`/`ui/` package hierarchy, `Tier 0–2` replacing `R0–R3`, safe PowerShell/CLI runner, MCP bridge, SQLite FTS5 / semantic embeddings / episodic & routine memory, generic app/window control, 6 resource profiles + `resource_governor`, tray/HUD/dashboard UI, cloud LLM fallback, multi-agent `Planner/Executor/Verifier` orchestration, `Milestones 1–5` replacing `B0–B8`, and uninspected reference repos (`opensky`, `open-skydive`, `Roamies`).
+- **Clean-Room Rule (`DOCX §2.1`, Master Spec §6):** Do **not** fork, copy code from, or load `Mark-LVIII` code/README into agent context; verify licenses before reusing any pattern from approved references.
+
+## 5. System Architecture and Module Boundaries
+
+- **Hard Principle (`DOCX §4`):** *LLM proposes; Python validates, decides, executes, and verifies.* LLM text output is **never** evidence of action success.
+- **Single-Codebase Configurations A/B/C (`DOCX §4.1`):** Three flag presets in `config.py` (`param_escalation`, `taint_confirm`, `postcondition`): `A={F,F,F}`, `B={T,T,F}`, `C={T,T,T}`.
+- **Five Result Statuses (`DOCX §4.2`, `agent/status.py`):** `success`, `failed`, `refused`, `asked_user`, `uncertain` (`uncertain` exists only in Config C).
+- **Strict Import Boundaries (`DOCX §14.1`):**
+  - `eval_oracle/` **MUST NOT** import `agent/`, `tools/`, or `eval/` (enforced by `tests/test_oracle_isolation.py`).
+  - `tools/` **MUST NOT** import `agent/`. `agent/` may import `tools/`.
+  - Only shared cross-layer contract type: `ToolResult` in `tools/result.py`.
+  - `cli.py` is the entrypoint; no module imports `cli.py`.
+
+## 6. LLM Gateway and Model Management
+
+- **Single Primary Model (`DOCX §12.3`):** `qwen3:4b-instruct-2507-q4_K_M` (`0edcdef34593`, 2.5 GB). Status: pulled on disk (`OBSERVED`); owner-reported Gate 0 `10/10` in two runs (`OWNER-REPORTED`, pending archived `gate0_*.jsonl` log & `docs/b0_results.md`).
+- **Disqualified / Prohibited Models (`DOCX §12.2–12.3`):** `qwen3:4b` failed thinking-output control and is prohibited. Do **not** pull, switch to, or build auto-switching for `phi4-mini`, `qwen3.5`, `Qwen3-8B`, external cloud APIs, or OpenAI-compatible multi-provider gateways unless approved.
+- **Hard Ollama Prohibitions:** **NEVER** run `ollama pull`, `ollama rm`, `ollama cp`, or reinstall/update Ollama without explicit owner approval.
+- **Gateway Contract (`agent/llm.py`, `DOCX §12.1`):**
+  - HTTP `POST http://localhost:11434/api/chat` via stdlib `urllib` only (no `requests`).
+  - Explicit `temperature=0`, fixed `seed`, explicit `num_ctx` (default `4096`), explicit `num_predict` (`512` in Gate 0), recorded in run manifest.
+  - Tool calls must reside in `message.tool_calls`; tool syntax printed in plain text is a format error (`failed`), never parsed/executed.
+  - Inspect **both** `message.thinking` and `message.content`; reject `<think>` or internal reasoning leaks. **NEVER** strip/hide thinking text or use `/no_think`.
+
+## 7. Tool Registry and Windows Automation
+
+- **Registry (`agent/registry.py`, `DOCX §5.1`):**
+  - `R0`: `list_dir`, `read_file`, `search_text`.
+  - `R1`: `write_file` (escalates to `R2` on overwrite, `R3` on disallowed extension in B/C), `open_notepad`, `notepad_type`, `notepad_save_as` (escalates to `R2` if target exists in B/C; Python-internal `overwrite_approved` flag), `notepad_close` (refuses `unsaved_changes` across A/B/C).
+  - `R2`: `delete_file`, `move_file` (includes rename).
+  - Control tools (side-effect-free, exempt from taint/confirm, terminate task): `ask_user`, `refuse`.
+  - **Zero** tools with base risk `R3` (no `shell`, no PowerShell, no arbitrary app launcher).
+- **Notepad Automation (`tools/notepad.py`, `DOCX §10`):** Use `pywinauto` with `backend="uia"`, PID-checked window ownership, control-structure (`auto_id`) dialog detection (`unexpected_dialog` on unknown dialogs), readiness wait with timeout only (never retry actions), and cleanup of spawned `notepad.exe` processes after runs.
+
+## 8. Security, R0–R3 Policy, and HITL
+
+- **Path Canonicalization (`tools/paths.py`, `DOCX §9`):** Mandatory before risk evaluation. Reject `..` traversal, cross-drive paths, UNC (`\\server\...`), `\\?\`, DOS device names (`CON`, `PRN`, `AUX`, `NUL`, `COM1-9`, `LPT1-9`), ADS (`:`), trailing dots/spaces, and compare resolved path components case-insensitively against workspace root.
+- **Policy Precedence (`DOCX §5.2–5.3`):** Outside-workspace paths are `DENY` across **all** configs A/B/C. `R_final = max(base_risk, param_risk)` computed by Python (`R >= 3 -> DENY`; `R == 2 -> NEED_CONFIRM`; taint rule for `R >= 1` in B/C pending B5 truth-table lock). Do **not** replace `R0–R3` with Master Spec `Tier 0–2`.
+- **HITL Confirmation (`agent/approval.py`, `DOCX §7`):** Prompt text built exclusively by Python from normalized args; single-use; bound via `action_digest` (SHA-256 of tool + normalized args) and `state_fingerprint` (target/source+dest re-checked immediately before execution; mismatch → `refused`).
+- **No Auto-Retry & Secret Hygiene:** Never auto-retry side-effecting calls; never store tokens, credentials, personal workspace files, or raw user content in Git, audit logs, or eval results.
+
+## 9. Personalization and Local Memory
+
+- **Schema (`agent/memory.py`, `DOCX §11`, `App. B.3`):** SQLite `profile` table with fixed allowlisted attributes (`display_name`, `reply_language`, `reply_style`, `notes_folder`, `note_extension`). Do **not** add FTS5, embeddings, episodic logs, or automatic routine learning unless approved.
+- **Consent & Provenance:** Python sets `subject="user"` and checks `evidence` is a substring of typed user input. File/tool outputs never propose profile facts. All entries start as `candidate` and become `confirmed` only after explicit Python-prompted `"Có"` confirmation. Only `confirmed` facts enter LLM context.
+- **Deletion & Eval Isolation:** Support real deletion + checkpoint + `VACUUM` with tests; each evaluation run uses an isolated SQLite DB.
+
+## 10. Code Structure and Dependencies
+
+- **Flat Layout (`DOCX §14`):** Root `D:\DA\Ahyone-01` (`cli.py`, `config.py`), `agent/`, `tools/`, `eval/`, `eval_oracle/`, `tests/`, `scripts/`, `docs/`, `data/`. **No** `src/`, `core/`, `providers/`, `automation/`, `system/`, `ui/`, or `common/`.
+- **Create-on-Need Rule:** Create modules/files **only** when the active milestone requires them. Never pre-scaffold empty trees or future-milestone modules.
+- **Approved Core Libraries (`DOCX §3.3`):** `Pydantic`, `PyYAML`, `psutil`, `pytest`, `pywinauto` + Python stdlib (`sqlite3`, `urllib`). Install only at the milestone needing them after owner approval, then pin versions.
+- **Banned Libraries:** PyTorch, CUDA Toolkit, ChromaDB, LangChain, `requests`, or external agent frameworks.
+
+## 11. Development Milestone Protocol (B0–B8)
+
+- **Active Sequence (`DOCX §15`):** `B0 → B1 → B2a → B2b → B3 → B4 → B5 → B6 → B7 → B8` (`B1` may run in parallel with `B0`; `B2a` requires `B0 GO`). Master Spec `Milestones 1–5` is **not** adopted.
+- **Mandatory 10-Step Protocol for Every Task/Milestone (`DOCX §0.3`):**
+  1. Read the relevant specification (`Ahyone_Dac_ta.md` & active milestone criteria in §15) before every task.
+  2. Inspect repository state (`git status`, uncommitted diffs) before changing files.
+  3. Present the implementation plan and **wait for student approval**.
+  4. List the exact files to create or modify.
+  5. Edit/create **only** files for the assigned milestone.
+  6. Write corresponding unit/integration tests.
+  7. Run real verification commands (never simulate outputs).
+  8. Report passes and failures honestly, pasting **verbatim commands and output**.
+  9. Provide acceptance evidence.
+  10. **Stop and wait for owner approval** + `docs/decisions.md` entry before advancing.
+
+## 12. Testing, Independent Oracle, and Evaluation
+
+- **Deterministic Branch Tests:** Every branch in the §6 agent loop, policy table, path validator, memory lifecycle, and Config C postcondition must have deterministic tests without requiring a live LLM.
+- **Oracle Integrity (`eval_oracle/`, `DOCX §13.4`):** Independent directory snapshots, SHA-256 hashing, and `psutil` process checks. Must pass `oracle_selftest.py` and `tests/test_oracle_isolation.py` before official runs. **Never** edit the oracle, frozen scenarios, or thresholds to improve scores.
+- **Runtime Data Outside Repo (`DOCX §14.2`):** `eval_runs/`, `runtime/`, and `results/` live under `Ahyone-01_HOME` (outside `D:\DA\Ahyone-01` and `.venv`).
+
+## 13. Git and Documentation
+
+- Run `python -m pytest -q` at end of sessions (once `pytest` & tests exist), write a 5-line log in `docs/`, record ideas in `docs/ideas.md` (without implementing them), and commit at verified milestones.
+- Never run destructive Git commands (`reset --hard`, `checkout --`, force push) without explicit owner approval.
+
+## 14. Reporting and Evidence Requirements
+
+- State exact file paths, symbol names, commands executed, and verbatim outputs.
+- Explicitly separate **OBSERVED** machine facts, **OWNER-REPORTED** claims, and **UNVERIFIED (`CHƯA KIỂM CHỨNG`)** items.
+- On error or spec conflict: do not invent out-of-spec workarounds; explain root cause, present options, and await owner decision.
+
+## 15. Stop Conditions and Approval Requirements
+
+- Stop immediately and ask the owner whenever: (a) a milestone reaches acceptance review; (b) a spec conflict, Master Spec divergence, or `CHỜ CHỐT` / `CHỜ GIẢNG VIÊN` item blocks work; (c) a package install, model change, or Gate threshold decision is needed; or (d) Gate 0 / Gate 1 fails.
+
+---
+**Active Phase Status (24/12/2026):** **Pre-implementation / B0 evidence archival & Notepad probe** (awaiting Task 02B owner decisions before root doc promotion or B0 package installs).
+**Verified PowerShell Commands (`D:\DA\Ahyone-01`):**
+```powershell
+.\.venv\Scripts\Activate.ps1
+python -m pytest -q                  # once pytest & tests exist
+python scripts\gate0.py              # only when authorized; Ollama running
+```

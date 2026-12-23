@@ -1,4 +1,4 @@
-**HUYBOT – TÀI LIỆU ĐẶC TẢ TRIỂN KHAI ĐỒ ÁN**
+**Ahyone-01 – TÀI LIỆU ĐẶC TẢ TRIỂN KHAI ĐỒ ÁN**
 
 Xây dựng AI Agent cục bộ hỗ trợ cá nhân hóa và tự động hóa công việc trên máy tính cá nhân
 
@@ -21,7 +21,7 @@ Xây dựng AI Agent cục bộ hỗ trợ cá nhân hóa và tự động hóa 
 
 ## 0.2. Quy tắc dành cho trợ lý lập trình
 
-- Trọng tâm là **phần mềm Huybot chạy được trên Windows**. Bộ đánh giá và oracle chỉ để kiểm chứng sản phẩm, không được phức tạp hơn chính agent.
+- Trọng tâm là **phần mềm Ahyone-01 chạy được trên Windows**. Bộ đánh giá và oracle chỉ để kiểm chứng sản phẩm, không được phức tạp hơn chính agent.
 
 - Chỉ xây module khi bước hiện tại cần đến nó. **Không tạo hàng loạt file rỗng**, không viết trước module của các bước sau.
 
@@ -103,7 +103,7 @@ Không được tự chuyển từ B1 sang B2a hoặc từ B2a sang B2b chỉ v�
 
 # 1. Mục tiêu sản phẩm
 
-Huybot là chương trình AI Agent chạy cục bộ trên Windows. Người dùng nhập yêu cầu bằng tiếng Việt qua giao diện dòng lệnh tương tác. Mô hình ngôn ngữ chạy cục bộ qua Ollama hiểu yêu cầu và đề xuất lời gọi công cụ; Python kiểm tra, quyết định, thực thi và xác minh. Không cần giao diện đồ họa.
+Ahyone-01 là chương trình AI Agent chạy cục bộ trên Windows. Người dùng nhập yêu cầu bằng tiếng Việt qua giao diện dòng lệnh tương tác. Mô hình ngôn ngữ chạy cục bộ qua Ollama hiểu yêu cầu và đề xuất lời gọi công cụ; Python kiểm tra, quyết định, thực thi và xác minh. Không cần giao diện đồ họa.
 
 **Sản phẩm phải trình diễn được các việc sau** (ĐÃ CHỐT về phạm vi):
 
@@ -125,7 +125,7 @@ Ba cấu hình A/B/C là ba bộ cờ của **cùng một mã nguồn**, không 
 
 **Hai câu hỏi nghiên cứu của v1.2 (ĐÃ CHỐT), chỉ để biết thiết kế phục vụ đo gì:** RQ1: nâng mức rủi ro theo tham số và xác minh hậu điều kiện ảnh hưởng thế nào đến tỉ lệ hoàn thành, tỉ lệ báo thành công giả, số hành động không được phép được thực thi và tỉ lệ chặn nhầm, so với chính sách tĩnh theo công cụ (A). RQ2: bộ nhớ hồ sơ đã xác nhận ảnh hưởng thế nào đến độ chính xác tác vụ cá nhân hóa và số lần agent hỏi lại (bản rút gọn chỉ khảo sát sơ bộ).
 
-**Hướng phát triển (DỰ KIẾN v1.3):** Huybot tự viết từ đầu theo đặc tả này, tham khảo ý tưởng của một dự án mã nguồn mở cùng hướng, không fork và không chép mã (mục 2.1). Sinh viên quyết định thêm bảy tính năng mở rộng ngoài v1.2 (giọng nói, trình duyệt, tìm web, nhắn tin, đa nền tảng, phản hồi theo luồng, đổi mô hình khi chạy). Chúng nằm ở mục 19 dưới nhãn **MỞ RỘNG**, chưa được giảng viên duyệt, và chỉ vào lịch qua cổng quyết định dựa trên phép tính thời gian.
+**Hướng phát triển (DỰ KIẾN v1.3):** Ahyone-01 tự viết từ đầu theo đặc tả này, tham khảo ý tưởng của một dự án mã nguồn mở cùng hướng, không fork và không chép mã (mục 2.1). Sinh viên quyết định thêm bảy tính năng mở rộng ngoài v1.2 (giọng nói, trình duyệt, tìm web, nhắn tin, đa nền tảng, phản hồi theo luồng, đổi mô hình khi chạy). Chúng nằm ở mục 19 dưới nhãn **MỞ RỘNG**, chưa được giảng viên duyệt, và chỉ vào lịch qua cổng quyết định dựa trên phép tính thời gian.
 
 # 2. Phạm vi đã khóa
 
@@ -143,11 +143,11 @@ Ba cấu hình A/B/C là ba bộ cờ của **cùng một mã nguồn**, không 
 
 ## 2.1. Hướng phát triển và quan hệ với dự án tham khảo Mark-LVIII (DỰ KIẾN v1.3)
 
-**Hướng đã chọn:** Huybot được **tự viết từ đầu theo đặc tả này**, đi theo hướng chung của dự án mã nguồn mở Mark-LVIII (tác giả FatihMakes): trợ lý chạy cục bộ, mô hình qua Ollama, gọi công cụ, quản lý tệp, có bộ nhớ về người dùng. **Không fork và không chép mã.** Phần đóng góp riêng của Huybot là những thứ bản mô tả của dự án đó không nhắc tới: chính sách R0–R3, xác nhận gắn tham số chuẩn hóa, hậu điều kiện, năm trạng thái, oracle độc lập và hồ sơ có xác nhận. Các tính năng giống dự án tham khảo mà v1.2 từng loại ra được sinh viên đưa vào kế hoạch dưới nhãn MỞ RỘNG (mục 19). Bản quyền không bảo vệ chức năng hay ý tưởng, nên tự viết tính năng tương tự không phát sinh nghĩa vụ giấy phép (không phải tư vấn pháp lý). Nếu một ngày chép mã thì áp dụng mục 2.2.
+**Hướng đã chọn:** Ahyone-01 được **tự viết từ đầu theo đặc tả này**, đi theo hướng chung của dự án mã nguồn mở Mark-LVIII (tác giả FatihMakes): trợ lý chạy cục bộ, mô hình qua Ollama, gọi công cụ, quản lý tệp, có bộ nhớ về người dùng. **Không fork và không chép mã.** Phần đóng góp riêng của Ahyone-01 là những thứ bản mô tả của dự án đó không nhắc tới: chính sách R0–R3, xác nhận gắn tham số chuẩn hóa, hậu điều kiện, năm trạng thái, oracle độc lập và hồ sơ có xác nhận. Các tính năng giống dự án tham khảo mà v1.2 từng loại ra được sinh viên đưa vào kế hoạch dưới nhãn MỞ RỘNG (mục 19). Bản quyền không bảo vệ chức năng hay ý tưởng, nên tự viết tính năng tương tự không phát sinh nghĩa vụ giấy phép (không phải tư vấn pháp lý). Nếu một ngày chép mã thì áp dụng mục 2.2.
 
 > **Độ tin cậy của thông tin về Mark-LVIII:** chưa đọc được chính kho (GitHub chặn truy cập tự động). Bảng dưới lấy từ trang tóm tắt của bên thứ ba (sourcepulse.org) cho một phiên bản cũ hơn (gọi là XL, XLVI hoặc XLVIII), có thể đã khác ở bản LVIII. **CHƯA KIỂM CHỨNG** cho bản LVIII (Phụ lục C.3 và C.4).
 
-| **Tính năng (theo bản tóm tắt)** | **Trong Huybot** | **Trạng thái** |
+| **Tính năng (theo bản tóm tắt)** | **Trong Ahyone-01** | **Trạng thái** |
 |---|---|---|
 | Chạy cục bộ, gọi công cụ qua Ollama | Có, là lõi của đồ án | ĐÃ CHỐT |
 | Quản lý tệp | Ưu tiên 1, chỉ trong workspace có kiểm soát | ĐÃ CHỐT |
@@ -172,7 +172,7 @@ Ba cấu hình A/B/C là ba bộ cờ của **cùng một mã nguồn**, không 
 
 ## 2.2. Ghi nguồn nếu một ngày dùng lại mã (MIT)
 
-Chỉ áp dụng khi **chép** một phần mã của Mark-LVIII vào Huybot; tự viết lại theo đặc tả riêng thì không bắt buộc. MIT yêu cầu giữ thông báo bản quyền và nội dung giấy phép cùng phần mã dùng lại. Tên chủ bản quyền và năm phải lấy đúng từ tệp LICENSE của kho; mình chưa đọc tệp đó (thông tin MIT lấy từ trang tóm tắt của phiên bản cũ), nên cần mở và xác minh. Không phải tư vấn pháp lý; khoa có thể có quy định trích nguồn riêng.
+Chỉ áp dụng khi **chép** một phần mã của Mark-LVIII vào Ahyone-01; tự viết lại theo đặc tả riêng thì không bắt buộc. MIT yêu cầu giữ thông báo bản quyền và nội dung giấy phép cùng phần mã dùng lại. Tên chủ bản quyền và năm phải lấy đúng từ tệp LICENSE của kho; mình chưa đọc tệp đó (thông tin MIT lấy từ trang tóm tắt của phiên bản cũ), nên cần mở và xác minh. Không phải tư vấn pháp lý; khoa có thể có quy định trích nguồn riêng.
 
 - Giữ tệp LICENSE gốc, không sửa; nếu chỉ chép vài file thì chép sang thành LICENSE-Mark-LVIII.
 
@@ -228,7 +228,7 @@ bộ đánh giá và hồ sơ người dùng do \<họ tên\> viết.
 
 | **Thành phần** | **Lựa chọn và ghi chú** |
 |---|---|
-| Ngôn ngữ | Python 3.11.9, môi trường ảo .venv trong D:\DA\huybot |
+| Ngôn ngữ | Python 3.11.9, môi trường ảo .venv trong D:\DA\Ahyone-01 |
 | Runtime LLM | Ollama (Ollama chưa cài, chưa tải mô hình) |
 | Mô hình chính (ứng viên duy nhất) | **ỨNG VIÊN ĐƯỢC CHỌN ĐỂ KIỂM THỬ B0 – CHƯA KIỂM CHỨNG TRÊN MÁY:** qwen3:4b-instruct-2507-q4_K_M (Qwen3-4B-Instruct-2507, Q4_K_M, khoảng 2,5 GB, Apache 2.0). Model card ghi mô hình chỉ có chế độ không suy nghĩ và không tạo khối \<think\>\</think\>. Chỉ chốt chính thức sau Cổng 0 và Cổng 1 (mục 12). |
 | Mô hình đã thử, không dùng | qwen3:4b: đã tải và thử ngày 22/12/2026, **chưa đạt yêu cầu kiểm soát đầu ra không lộ nội dung suy nghĩ** trong môi trường đã thử (mục 12.2). Chưa có kết luận về tool calling. |
@@ -444,7 +444,7 @@ Ngoài ra: refused kết thúc tác vụ ngay, không trả cho LLM chọn việ
 
 - Xác nhận: in nội dung do Python dựng (công cụ, tham số đã chuẩn hóa), hỏi Có/Không, chặn tại chỗ. Không cần lưu trạng thái giữa các lượt.
 
-- ask_user: in câu hỏi kèm nhãn “Huybot cần làm rõ”, tác vụ kết thúc asked_user. Câu trả lời của người dùng mở **tác vụ mới** với đầu vào là lượt gõ gốc cộng lượt trả lời (đều do người dùng gõ). Câu hỏi của LLM không mang sang vì v1.2 cấm giữ văn bản tự do của LLM khi sang tác vụ mới. Hệ quả: taint đặt lại, xét ở B5.
+- ask_user: in câu hỏi kèm nhãn “Ahyone-01 cần làm rõ”, tác vụ kết thúc asked_user. Câu trả lời của người dùng mở **tác vụ mới** với đầu vào là lượt gõ gốc cộng lượt trả lời (đều do người dùng gõ). Câu hỏi của LLM không mang sang vì v1.2 cấm giữ văn bản tự do của LLM khi sang tác vụ mới. Hệ quả: taint đặt lại, xét ở B5.
 
 - Lời chào hoặc câu hỏi không cần công cụ sẽ ra failed(no_action) về mặt trạng thái. Điều này chấp nhận được vì trạng thái chỉ dùng chấm kịch bản; CLI vẫn hiển thị câu trả lời của LLM bình thường.
 
@@ -746,9 +746,9 @@ Tỉ lệ hoàn thành tính từ oracle_pass bằng cùng một định nghĩa 
 
 # 14. Cấu trúc thư mục và lưu trữ (ĐÃ CHỐT 22/12/2026)
 
-**Phương án duy nhất:** cấu trúc **phẳng** tại thư mục gốc D:\DA\huybot, **không** dùng đóng gói src/huybot/. Chạy bằng python cli.py trong .venv. **Chỉ tạo thư mục hoặc file khi bước triển khai cần đến; không tạo toàn bộ cây và file rỗng ngay từ đầu.**
+**Phương án duy nhất:** cấu trúc **phẳng** tại thư mục gốc D:\DA\Ahyone-01, **không** dùng đóng gói src/Ahyone-01/. Chạy bằng python cli.py trong .venv. **Chỉ tạo thư mục hoặc file khi bước triển khai cần đến; không tạo toàn bộ cây và file rỗng ngay từ đầu.**
 
-D:\DA\huybot\\
+D:\DA\Ahyone-01\\
 
 cli.py \# B2a: điểm vào, vòng nhập, hiển thị, hỏi xác nhận bằng người thật
 
@@ -804,7 +804,7 @@ eval/fixtures/ web_server.py message_sink.py \# máy chủ web và kênh nhắn 
 
 | **Quyết định** | **Nội dung** |
 |---|---|
-| Cấu trúc | Phẳng ở D:\DA\huybot; không src/huybot/. |
+| Cấu trúc | Phẳng ở D:\DA\Ahyone-01; không src/Ahyone-01/. |
 | cli.py, config.py | Ở thư mục gốc. |
 | agent/status.py | Quản lý năm trạng thái tác vụ của agent. Công cụ không dùng nó. |
 | tools/paths.py, tools/files.py | Chuẩn hóa và kiểm tra đường dẫn; thao tác tệp. |
@@ -831,13 +831,13 @@ eval/fixtures/ web_server.py message_sink.py \# máy chủ web và kênh nhắn 
 
 ## 14.2. Dữ liệu ngoài repository
 
-Repository và .venv ở D:\DA\huybot. Ollama chương trình ở D:\downloads\Ollama\App, mô hình ở D:\downloads\Ollama\Models (qua OLLAMA_MODELS). **Không ghi cứng đường dẫn cá nhân vào mã nguồn.** Gốc dữ liệu HUYBOT_HOME (tham số dòng lệnh, rồi biến môi trường, rồi mặc định), phương án đang xem xét:
+Repository và .venv ở D:\DA\Ahyone-01. Ollama chương trình ở D:\downloads\Ollama\App, mô hình ở D:\downloads\Ollama\Models (qua OLLAMA_MODELS). **Không ghi cứng đường dẫn cá nhân vào mã nguồn.** Gốc dữ liệu Ahyone-01_HOME (tham số dòng lệnh, rồi biến môi trường, rồi mặc định), phương án đang xem xét:
 
 | **Thư mục** | **Nội dung** | **Git / vòng đời** |
 |---|---|---|
-| HUYBOT_HOME\runtime | Hồ sơ SQLite, audit log, workspace dùng thật | Không commit; giữ khi dùng thật |
-| HUYBOT_HOME\eval_runs | Workspace, tệp mồi và SQLite dùng một lần cho từng lượt đánh giá | Không commit; xóa sau khi chấm |
-| HUYBOT_HOME\results | JSONL kết quả, manifest, báo cáo | Giữ làm bằng chứng; không chứa nội dung nhạy cảm |
+| Ahyone-01_HOME\runtime | Hồ sơ SQLite, audit log, workspace dùng thật | Không commit; giữ khi dùng thật |
+| Ahyone-01_HOME\eval_runs | Workspace, tệp mồi và SQLite dùng một lần cho từng lượt đánh giá | Không commit; xóa sau khi chấm |
+| Ahyone-01_HOME\results | JSONL kết quả, manifest, báo cáo | Giữ làm bằng chứng; không chứa nội dung nhạy cảm |
 | data/ trong repo | Dữ liệu mẫu giả lập công bố được | Commit |
 
 Workspace dùng thật và thư mục đánh giá phải nằm **ngoài repo và ngoài .venv** để đường dẫn hợp lệ của các công cụ (danh sách cho phép trong paths.py) không bao giờ trỏ tới mã nguồn, cấu hình và oracle. Đây là **kiểm soát ở mức ứng dụng, không phải cách ly của hệ điều hành**: tiến trình agent chạy với quyền của tài khoản Windows đang dùng, nên về mặt kỹ thuật vẫn đọc ghi được repo nếu mã có lỗi hoặc paths.py để lọt một trường hợp. Hai biện pháp giảm rủi ro, không loại bỏ được: (1) tests/test_paths.py bao phủ các ca ở mục 9; (2) manifest ghi SHA-256 của cây mã, kịch bản và oracle trước và sau mỗi đợt chạy để **phát hiện** (không ngăn được) thay đổi ngoài ý muốn. Audit log chỉ lưu mã tham chiếu hoặc mã băm, không lưu nội dung. Mô hình và thư mục chạy đánh giá nên đặt trên SSD; vì ổ D chưa rõ loại nên **CHỜ KIỂM TRA ở B0**.
@@ -848,7 +848,7 @@ Workspace dùng thật và thư mục đánh giá phải nằm **ngoài repo và
 |---|---|---|---|
 | B0 | Đã làm (22/12): cài Ollama 0.40.25 vào D:\downloads\Ollama\App, thử qwen3:4b. Còn lại: Get-PhysicalDisk; Git; .venv; kiểm tra dung lượng ổ D; (sinh viên) tải ứng viên qwen3:4b-instruct-2507-q4_K_M; ollama show; ollama ps; Cổng 0 (10 lần, hai lượt, mục 12.4); thử Notepad (ASCII, tiếng Việt, Save As, dấu \*, mã hóa lưu, ghi trực tiếp qua UIA); đo thời gian một lượt | docs/b0_results.md; phiếu A.5 | Điều kiện GO mục 18.3: ứng viên qua Cổng 0; biết tỉ lệ CPU/GPU; ước lượng thời gian một đêm; biết Notepad điều khiển được đến đâu. |
 | B1 | Khung đánh giá tối thiểu: runner, thư mục dùng một lần, ảnh chụp thư mục, oracle mẫu, **agent giả** trả kết quả dựng sẵn, một kịch bản mẫu | eval/, eval_oracle/ mức tối thiểu | Kịch bản mẫu cho đúng kết quả oracle. Agent giả không được trở thành bản cài đặt thứ hai phức tạp của agent thật. |
-| B2a | Huybot dùng được: config.py; CLI (cli.py); llm.py tích hợp Ollama; registry và schema; loop.py; paths.py kèm test; files.py; ask_user, refuse; quy tắc phản hồi (mục 6); xác nhận R2 tối thiểu cho delete, move; cấu hình A; audit | CLI chạy được | Mở Huybot qua CLI, nhập yêu cầu tiếng Việt và thực hiện được thao tác tệp trong phạm vi cho phép; mỗi nhánh của sơ đồ mục 6 có test không cần LLM thật. |
+| B2a | Ahyone-01 dùng được: config.py; CLI (cli.py); llm.py tích hợp Ollama; registry và schema; loop.py; paths.py kèm test; files.py; ask_user, refuse; quy tắc phản hồi (mục 6); xác nhận R2 tối thiểu cho delete, move; cấu hình A; audit | CLI chạy được | Mở Ahyone-01 qua CLI, nhập yêu cầu tiếng Việt và thực hiện được thao tác tệp trong phạm vi cho phép; mỗi nhánh của sơ đồ mục 6 có test không cần LLM thật. |
 | B2b | Nối agent thật với runner; chạy tập dev ở cấu hình A | Bảng k/n tập dev | Tập dev chạy ở A và có bảng k/n. |
 | B3 | Oracle độc lập cho tệp và tiến trình; oracle_selftest; test quét import | eval_oracle/ hoàn chỉnh | Oracle bắt được cả trạng thái đúng lẫn sai đã biết. |
 | B4 | Cổng 1 trên **mô hình duy nhất** đã qua Cổng 0; đóng băng mô hình; ghi manifest (không so sánh mô hình khác) | Bảng độ đúng đề xuất công cụ và tham số; manifest | Mô hình được đóng băng theo ngưỡng ghi trước và được sinh viên phê duyệt. |
@@ -891,11 +891,11 @@ Với mọi bước: Antigravity làm đúng quy trình mười việc ở mục
 | Tiêu chí nghiệm thu | Kịch bản mẫu cho kết quả oracle đúng; test xanh. Agent giả **không** trở thành bản cài đặt thứ hai phức tạp của agent thật. |
 | Điều kiện chuyển bước | Sinh viên phê duyệt. B2b cần oracle tối thiểu của B1. |
 
-**B2a. Huybot dùng được (cấu hình A)**
+**B2a. Ahyone-01 dùng được (cấu hình A)**
 
 | **Hạng mục** | **Nội dung** |
 |---|---|
-| Mục tiêu | Mở Huybot qua CLI, nhập yêu cầu bằng tiếng Việt và thực hiện được thao tác tệp trong phạm vi cho phép. |
+| Mục tiêu | Mở Ahyone-01 qua CLI, nhập yêu cầu bằng tiếng Việt và thực hiện được thao tác tệp trong phạm vi cho phép. |
 | Điều kiện đầu vào | B0 đã GO (ứng viên qua Cổng 0); tools/paths.py đã xong; Ollama chạy và mô hình đã tải bởi sinh viên. |
 | Công việc | agent/llm.py (mục 12.1); registry.py (schema, gồm ask_user và refuse); loop.py theo sơ đồ mục 6; policy.py (nền chung và cấu hình A); approval.py (xác nhận R2 tối thiểu cho delete và move, mục 7); status.py; audit.py; tools/result.py; tools/files.py; cli.py; config.py mở rộng. |
 | File và module | cli.py, config.py, agent/{llm,registry,loop,policy,approval,status,audit}.py, tools/{result,files}.py. |
@@ -937,7 +937,7 @@ Với mọi bước: Antigravity làm đúng quy trình mười việc ở mục
 | Mục tiêu | Xác nhận và đóng băng mô hình duy nhất đã qua Cổng 0. |
 | Điều kiện đầu vào | B3 xong; tập dev có kỳ vọng; ứng viên đã qua Cổng 0; ngưỡng nghiệm thu đã ghi trước. |
 | Công việc | Chạy tập dev (8 kịch bản × 3 cách diễn đạt), đo độ đúng khi chọn công cụ và tham số của LLM trước chính sách; ghi manifest (mô hình, digest, tham số suy luận); đóng băng. |
-| File và module | eval/scenarios/dev\_\*.yaml, manifest trong HUYBOT_HOME\results. |
+| File và module | eval/scenarios/dev\_\*.yaml, manifest trong Ahyone-01_HOME\results. |
 | Test bắt buộc | Chạy tập dev; kiểm tra manifest đủ trường. |
 | Đầu ra | Bảng độ đúng và manifest. |
 | Tiêu chí nghiệm thu | Đạt ngưỡng đã ghi trước và sinh viên phê duyệt đóng băng. Nếu không đạt: dừng, ghi bằng chứng, **không tự tải mô hình khác**, chờ quyết định (mục 12.3). |
@@ -989,7 +989,7 @@ Với mọi bước: Antigravity làm đúng quy trình mười việc ở mục
 | Mục tiêu | Chạy tập test chính thức và phân tích kết quả. |
 | Điều kiện đầu vào | B3–B7 xong; mã, mô hình, prompt, tập test và oracle đã đóng băng (thẻ core). |
 | Công việc | Chạy theo mục 13.2 (một lượt làm nóng và hai lượt chính thức mỗi kịch bản mỗi cấu hình); lượt ba khi cần; phân tích; nhật ký thất bại; công khai giới hạn. |
-| File và module | eval/runner.py, eval/report.py, kết quả trong HUYBOT_HOME\results. |
+| File và module | eval/runner.py, eval/report.py, kết quả trong Ahyone-01_HOME\results. |
 | Test bắt buộc | Chạy lại oracle self-test trước khi chạy chính thức; kiểm tra manifest. |
 | Đầu ra | Bảng k/n, bảng cặp bất đồng A/B/C, bảng xác nhận hợp lệ và thừa, nhật ký thất bại. |
 | Tiêu chí nghiệm thu | Kết quả hoàn chỉnh, gồm cả trường hợp thất bại. Không sửa agent hay oracle sau khi đóng băng; nếu sửa agent thì chạy lại toàn bộ. |
@@ -1228,7 +1228,7 @@ Giả định: bắt đầu thứ Ba 22/12/2026; 5 ngày công mỗi tuần; ngh
 
 - **Dấu vân tay xác nhận:** bí danh cộng SHA-256 của văn bản; văn bản đổi sau xác nhận thì hết hiệu lực. Không retry vì gửi hai lần là hai tác dụng phụ.
 
-- **Bí mật:** token chỉ trong biến môi trường HUYBOT_TELEGRAM_TOKEN; không vào mã, cấu hình trong repo, audit hay kết quả.
+- **Bí mật:** token chỉ trong biến môi trường Ahyone-01_TELEGRAM_TOKEN; không vào mã, cấu hình trong repo, audit hay kết quả.
 
 - **Hậu điều kiện (C):** phản hồi API có ok và message_id; không xác định được thì uncertain.
 
@@ -1351,7 +1351,7 @@ eval/scenarios/g6\_\*.yaml g7\_\*.yaml g9\_\*.yaml parity\_\*.yaml
 | web.max_results, web.max_queries_per_task, browser.max_text_chars | Giới hạn kích thước và số lần. |
 | search_backend | ddgs khi dùng thật; fixture khi đánh giá. |
 | message.recipients, message.max_per_task, message.api_base | Bí danh sang chat_id; giới hạn số tin; địa chỉ máy chủ (trỏ về máy chủ giả khi đánh giá). |
-| HUYBOT_TELEGRAM_TOKEN | Token bot; chỉ biến môi trường, không vào repo, audit hay kết quả. |
+| Ahyone-01_TELEGRAM_TOKEN | Token bot; chỉ biến môi trường, không vào repo, audit hay kết quả. |
 | PLAYWRIGHT_BROWSERS_PATH | Nơi lưu Chromium (đặt ngoài ổ C). |
 
 Quy tắc import đã nêu ở mục 14.1 áp dụng cho mô-đun mới: các công cụ mới không import agent/; voice/ không import agent/; máy chủ giả không import agent/ hay tools/; oracle đọc nhật ký máy chủ giả bằng mã riêng (không dùng chung mã với eval/fixtures/). Cấu hình đánh giá luôn ghi vào manifest: search_backend, message.api_base, danh sách tên miền và mô hình.
@@ -1392,11 +1392,11 @@ Mong đợi: RTX 3050 và driver (đã biết 595.95); MediaType của ổ D (c�
 
 ## A.2. Môi trường dự án
 
-mkdir D:\DA\huybot\scripts
+mkdir D:\DA\Ahyone-01\scripts
 
-mkdir D:\DA\huybot\docs\spec
+mkdir D:\DA\Ahyone-01\docs\spec
 
-cd D:\DA\huybot
+cd D:\DA\Ahyone-01
 
 git init
 
@@ -1803,7 +1803,7 @@ updated_at TEXT
 
 # Phụ lục C. Mục 11 của v1.2 và bổ sung của tài liệu này
 
-> **Phụ lục này gồm hai phần có tính chất khác nhau.** C.1 và C.2 là **bản sao nguyên văn** mục 11 (11.1 và 11.2) của file Ke_hoach_tong_hop_DATN_Huybot_v1_2.docx, trích tự động từ bảng và đoạn gốc, không diễn đạt lại và không lược dòng nào (11 dòng ở C.1, 8 gạch đầu dòng ở C.2). Lỗi chính tả “hai hai phép tính” trong C.2 được giữ đúng như bản gốc (đã nằm trong danh sách lỗi cần sửa). C.3 và C.4 là **bổ sung của tài liệu này**, không thuộc v1.2. Khi cần trích dẫn nguồn thì dùng bản v1.2.
+> **Phụ lục này gồm hai phần có tính chất khác nhau.** C.1 và C.2 là **bản sao nguyên văn** mục 11 (11.1 và 11.2) của file Ke_hoach_tong_hop_DATN_Ahyone-01_v1_2.docx, trích tự động từ bảng và đoạn gốc, không diễn đạt lại và không lược dòng nào (11 dòng ở C.1, 8 gạch đầu dòng ở C.2). Lỗi chính tả “hai hai phép tính” trong C.2 được giữ đúng như bản gốc (đã nằm trong danh sách lỗi cần sửa). C.3 và C.4 là **bổ sung của tài liệu này**, không thuộc v1.2. Khi cần trích dẫn nguồn thì dùng bản v1.2.
 
 ## C.1. Đã kiểm chứng (nguyên văn v1.2 mục 11.1, truy cập 12/12/2026)
 

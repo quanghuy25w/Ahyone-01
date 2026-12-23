@@ -1,7 +1,7 @@
-# Huybot: quy tắc thường trực cho Antigravity (khớp đặc tả v1.3.1-draft, 22/12/2026)
+# Ahyone-01: quy tắc thường trực cho Antigravity (khớp đặc tả v1.3.1-draft, 22/12/2026)
 
 Đồ án tốt nghiệp: AI Agent **cục bộ** trên Windows (Ollama + Python), giao diện **CLI tiếng Việt**, một sinh viên làm.
-**Nguồn sự thật duy nhất:** @docs/spec/Huybot_Dac_ta.md. Nếu file này mâu thuẫn với đặc tả thì đặc tả thắng; hãy dừng lại và báo.
+**Nguồn sự thật duy nhất:** @docs/spec/Ahyone-01_Dac_ta.md. Nếu file này mâu thuẫn với đặc tả thì đặc tả thắng; hãy dừng lại và báo.
 Đọc mục 0.3 trước mọi việc; khi cần đọc thêm mục 4 (kiến trúc), 5 (công cụ, chính sách), 6 (vòng lặp), 7 (xác nhận),
 9 (đường dẫn), 12 (LLM), 13 (đánh giá), 14 (cấu trúc), 15 (từng bước B0–B8).
 
@@ -13,7 +13,7 @@
 - Ba cấu hình A/B/C là ba bộ cờ của **một mã nguồn** (`config.py`).
 - **Không tự động retry hành động có tác dụng phụ.**
 - Oracle (`eval_oracle/`) không import `agent/`, `tools/`, `eval/`; có test quét import. Không sửa oracle để kết quả đẹp hơn.
-- Không chuyển Huybot thành ứng dụng web hoặc GUI. Không fork hay chép mã từ Mark-LVIII; không đưa mã hay README của nó vào ngữ cảnh.
+- Không chuyển Ahyone-01 thành ứng dụng web hoặc GUI. Không fork hay chép mã từ Mark-LVIII; không đưa mã hay README của nó vào ngữ cảnh.
 
 ## 2. Vai trò
 - **Sinh viên:** sở hữu thiết kế và đặc tả; quyết định phạm vi, kiến trúc, chuyển bước, nghiệm thu; quyết định tải, xóa, đổi mô hình.
@@ -44,7 +44,7 @@ Không tự chuyển B1→B2a hay B2a→B2b chỉ vì cho rằng đã xong. Chuy
 - Nếu mô hình không qua Cổng 0: ghi bằng chứng, dừng chốt mô hình, **không tự tải mô hình khác**, báo sinh viên.
 
 ## 6. Cấu trúc (phẳng, chốt 22/12/2026) và thư viện
-- Gốc `D:\DA\huybot` (không ghi cứng đường dẫn trong mã; dùng tham số, biến môi trường `HUYBOT_HOME`, `config.py`). Không `src/huybot/`.
+- Gốc `D:\DA\Ahyone-01` (không ghi cứng đường dẫn trong mã; dùng tham số, biến môi trường `Ahyone-01_HOME`, `config.py`). Không `src/Ahyone-01/`.
 - `cli.py`, `config.py` ở gốc; `agent/` (llm, registry, loop, policy, approval, status, audit, verify, memory); `tools/` (paths, result, files, notepad;
   `control.py` chỉ khi B5/B6 cần điều khiển giao diện); `eval/`; `eval_oracle/`; `tests/`; `scripts/`; `docs/`; `data/`.
 - **Chỉ tạo file khi bước hiện tại cần. Không tạo file rỗng, không tạo cả cây từ đầu.** Không tạo `core/` hay `common/`.
@@ -59,7 +59,7 @@ Không tự chuyển B1→B2a hay B2a→B2b chỉ vì cho rằng đã xong. Chuy
 - Không ghi bí mật (token, khóa) hay thông tin cá nhân vào mã, log, audit; không đưa dữ liệu workspace thực vào Git.
 - Điều chưa kiểm chứng trên máy thì ghi **CHƯA KIỂM CHỨNG**. Mục nhãn DỰ KIẾN, CHỜ CHỐT, MỞ RỘNG không phải quyết định đã chốt: hỏi, đừng tự gộp.
 
-## 8. Lệnh thường dùng (PowerShell, thư mục `D:\DA\huybot`)
+## 8. Lệnh thường dùng (PowerShell, thư mục `D:\DA\Ahyone-01`)
 ```
 .\.venv\Scripts\Activate.ps1
 python -m pytest -q
