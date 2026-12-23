@@ -221,3 +221,13 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Ahyone-01 local files
+.venv/
+__pycache__/
+*.pyc
+.env
+*.db
+*.sqlite
+*.gguf
+logs/
