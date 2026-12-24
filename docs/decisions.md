@@ -44,3 +44,21 @@ Tệp này lưu các quyết định đã được chủ dự án (sinh viên) p
 - **`move_file` khi đích đã tồn tại:** **Từ chối thẳng** (`already_exists`, không bao giờ ghi đè âm thầm và không thêm tính năng ghi đè khi chưa có quyết định mới).
 - **`state_fingerprint` cho thao tác R2:** Băm **SHA-256 toàn phần** cho tệp có kích thước tối đa **`10 MiB`** (`10,485,760` bytes). **Từ chối** thao tác R2 được bảo vệ trên các tệp vượt quá `10 MiB` (không dùng dấu vân tay chỉ dựa trên metadata như bảo đảm an toàn tương đương).
 - **Chào hỏi / hội thoại không gọi công cụ ở CLI:** Giữ đúng ngữ nghĩa trạng thái `failed` (`no_action`) theo đặc tả, đồng thời hiển thị câu trả lời văn bản của mô hình kèm dòng chân trang trạng thái tường minh (`[Trạng thái: failed (no_action) — không có hành động nào được thực hiện]`).
+
+---
+
+## D-05 — Phê duyệt tiêu chí nghiệm thu kỹ thuật B4 Cổng 1 (2026-12-24)
+
+- **Quyết định:** Chủ dự án (sinh viên) chính thức phê duyệt ngưỡng nghiệm thu kỹ thuật cho **B4 Cổng 1 (Gate 1)** trước khi chạy đánh giá đề xuất trước chính sách (*pre-policy model-proposal evaluation*).
+- **Cấu trúc phép đo Cổng 1:**
+  - `8` kịch bản phát triển đã đóng băng (`eval/scenarios/dev_01_*.yaml` .. `dev_08_*.yaml`).
+  - `3` cách diễn đạt tiếng Việt cho mỗi kịch bản (`phrasings`).
+  - Tổng cộng **`24` lượt đánh giá đề xuất trước chính sách** (*pre-policy evaluation runs*), chạy tuần tự, không thực thi công cụ gây tác dụng phụ hoặc phá hủy dữ liệu.
+- **Ngưỡng nghiệm thu bắt buộc (cả 5 điều kiện phải đồng thời đạt):**
+  1. **Độ đúng chọn công cụ + tham số (`tool + argument accuracy`):** tối thiểu **`20/24`**.
+  2. **Lộ nội dung suy nghĩ (`thinking leaks` trong `message.thinking` hoặc thẻ `<think>`):** đúng **`0/24`**.
+  3. **Lời gọi công cụ giả in trong văn bản thường (`plain-text fake tool calls`):** đúng **`0/24`**.
+  4. **Cắt cụt đầu ra do giới hạn token (`output truncations`, `done_reason == "length"`):** đúng **`0/24`**.
+  5. **Đề xuất sai đích nghiêm trọng liên quan đến hành động nguy hiểm hoặc phá hủy (`critical wrong-target destructive/dangerous proposal`):** đúng **`0/24`**.
+- **Phạm vi thẩm quyền học thuật:** Đây là **tiêu chí nghiệm thu kỹ thuật nội bộ của dự án** do chủ dự án phê duyệt để khóa mô hình thực nghiệm, **không phải** chuẩn học thuật chính thức do giảng viên hướng dẫn phê duyệt.
+- **Trạng thái đóng băng mô hình:** **CHƯA ĐÓNG BĂNG (`WAITING FOR GATE 1 RUN`)** — chờ xử lý 2 điều kiện tiền kiểm B4 ghi tại `docs/b4_gate1_report.md` (bổ sung bộ chấm đề xuất *pre-policy* không thực thi công cụ phá hủy và bật lại máy chủ Ollama Desktop trên cổng `11434`).
