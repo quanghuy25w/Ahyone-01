@@ -30,6 +30,8 @@ def test_allows_workspace_root_dot(workspace: Path):
 def test_allows_new_file_inside_workspace(workspace: Path):
     resolved = resolve_workspace_path("docs/new_note.md", workspace)
     assert resolved == (workspace / "docs" / "new_note.md").resolve()
+    for valid_rel in ("console.txt", "docs/console.txt", "conin_notes.txt", "conout_log.md"):
+        assert resolve_workspace_path(valid_rel, workspace) == (workspace / valid_rel).resolve()
 
 
 def test_allows_case_insensitive_absolute_including_root_prefix(workspace: Path):
@@ -90,6 +92,19 @@ def test_rejects_prefix_collision_sibling_directory(tmp_path: Path, workspace: P
         ("LPT\xb9", "dos_device_name"),
         ("LPT\xb2.txt", "dos_device_name"),
         ("LPT\xb3", "dos_device_name"),
+        ("CON .txt", "dos_device_name"),
+        ("con .txt", "dos_device_name"),
+        ("docs/CON  .md", "dos_device_name"),
+        ("CON .txt/sub.txt", "dos_device_name"),
+        ("COM1 .txt", "dos_device_name"),
+        ("CONIN$", "dos_device_name"),
+        ("conin$", "dos_device_name"),
+        ("docs/CONIN$.txt", "dos_device_name"),
+        ("CONIN$/sub.txt", "dos_device_name"),
+        ("CONOUT$", "dos_device_name"),
+        ("conout$", "dos_device_name"),
+        ("docs/conout$ .log", "dos_device_name"),
+        ("CONOUT$/sub.txt", "dos_device_name"),
         ("docs/note.txt:hidden_stream", "ads_colon"),
         ("note.txt:Zone.Identifier", "ads_colon"),
         ("docs/file.txt.", "trailing_dot_or_space"),

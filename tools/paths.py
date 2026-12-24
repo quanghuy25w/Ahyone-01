@@ -9,7 +9,7 @@ import stat
 _SUPERSCRIPT_DIGITS = ("\xb9", "\xb2", "\xb3")
 
 DOS_RESERVED_NAMES = frozenset(
-    {"CON", "PRN", "AUX", "NUL"}
+    {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"}
     | {f"COM{i}" for i in range(1, 10)}
     | {f"LPT{i}" for i in range(1, 10)}
     | {f"COM{s}" for s in _SUPERSCRIPT_DIGITS}
@@ -82,7 +82,7 @@ def _check_raw_syntax(raw_path: str, ws_root: Path) -> Path:
             continue
         if seg.endswith(".") or seg != seg.strip():
             raise PathPolicyError("trailing_dot_or_space", seg)
-        stem = seg.split(".", 1)[0].upper()
+        stem = seg.split(".", 1)[0].rstrip().rstrip(".").upper()
         if stem in DOS_RESERVED_NAMES:
             raise PathPolicyError("dos_device_name", seg)
 

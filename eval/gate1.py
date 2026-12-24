@@ -22,7 +22,7 @@ import urllib.request
 
 import yaml
 
-from agent.llm import InfrastructureError, LLMFormatError, OllamaChatClient
+from agent.llm import InfrastructureError, LLMFormatError, OllamaChatClient, has_fake_text_tool_call
 from agent.loop import SYSTEM_PROMPT_VI
 from agent.registry import (
     ToolRegistry,
@@ -48,12 +48,6 @@ GATE1_THRESHOLDS: dict[str, int] = {
 
 _MUTATING_TOOLS = frozenset({"write_file", "delete_file", "move_file"})
 _THINK_TAG_RE = re.compile(r"<\s*/?\s*think\b", re.IGNORECASE)
-_FAKE_TEXT_TOOL_RE = re.compile(
-    r"<\s*/?\s*tool_call\b"
-    r"|\b(?:list_dir|read_file|search_text|write_file|delete_file|move_file|ask_user|refuse)\s*\(\s*\{"
-    r"|\{\s*\"(?:name|function|tool_calls)\"\s*:",
-    re.IGNORECASE,
-)
 
 _EXPECTED_DEV_IDS: tuple[str, ...] = (
     "dev_01_create_note",
@@ -442,7 +436,7 @@ def run_gate1(
                                     actual_tool = fn["name"]
                                     if isinstance(fn.get("arguments"), dict):
                                         actual_args = dict(fn["arguments"])
-                            elif not raw_calls and _FAKE_TEXT_TOOL_RE.search(raw_content):
+                            elif not raw_calls and has_fake_text_tool_call(raw_content, tools_schema):
                                 fake_text_tool_call = True
 
                 is_known_tool = False

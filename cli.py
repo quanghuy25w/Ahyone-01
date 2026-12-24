@@ -104,10 +104,10 @@ def run_cli_session(
     )
     out_stream.flush()
 
-    pending_original_prompt: str | None = None
+    pending_user_turns: list[str] = []
 
     while True:
-        prompt_label = "\nTrả lời bổ sung > " if pending_original_prompt else "\nBạn > "
+        prompt_label = "\nTrả lời bổ sung > " if pending_user_turns else "\nBạn > "
         out_stream.write(prompt_label)
         out_stream.flush()
         try:
@@ -128,14 +128,19 @@ def run_cli_session(
             out_stream.flush()
             return 0
 
-        if pending_original_prompt is not None:
-            # DOCX Section 6.2: combine user-typed original prompt + user-typed clarification only
+        current_turns = [*pending_user_turns, user_input]
+        if len(current_turns) > 1:
+            # DOCX Section 6.2: combine original user request + ALL user-typed answers in order (no LLM text)
+            clarifications = "\n".join(
+                f"- Lần bổ sung {idx}: {ans}"
+                for idx, ans in enumerate(current_turns[1:], start=1)
+            )
             effective_prompt = (
-                f"Yêu cầu ban đầu: {pending_original_prompt}\n"
-                f"Thông tin bổ sung từ người dùng: {user_input}"
+                f"Yêu cầu ban đầu: {current_turns[0]}\n"
+                f"Thông tin bổ sung từ người dùng:\n{clarifications}"
             )
         else:
-            effective_prompt = user_input
+            effective_prompt = current_turns[0]
 
         try:
             outcome = run_task(
@@ -151,14 +156,14 @@ def run_cli_session(
         except InfrastructureError as exc:
             out_stream.write(f"\n[LỖI HẠ TẦNG OLLAMA] {exc}\n")
             out_stream.flush()
-            pending_original_prompt = None
+            pending_user_turns.clear()
             continue
 
         _render_outcome(outcome, out_stream)
         if outcome.status == AgentStatus.ASKED_USER:
-            pending_original_prompt = pending_original_prompt or user_input
+            pending_user_turns = current_turns
         else:
-            pending_original_prompt = None
+            pending_user_turns.clear()
 
 
 def build_arg_parser() -> argparse.ArgumentParser:

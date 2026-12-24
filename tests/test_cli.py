@@ -80,3 +80,81 @@ def test_cli_ask_user_opens_fresh_task_without_carrying_llm_question_text(tmp_pa
     assert "Tạo ghi chú họp 9h sáng" in second_task_prompt
     assert "Lưu vào hop.txt" in second_task_prompt
     assert "CHUỖI_LLM_KHÔNG_ĐƯỢC_MANG_SANG" not in second_task_prompt
+
+
+def test_cli_ask_user_preserves_all_answers_in_order_and_clears_after_task_end(tmp_path: Path):
+    llm = StubLLM(
+        [
+            _tool_resp("ask_user", {"question": "Tên tệp là gì? [LLM_Q1_CAM]"}),
+            _tool_resp("ask_user", {"question": "Nội dung tệp là gì? [LLM_Q2_CAM]"}),
+            _tool_resp("ask_user", {"question": "Ghi thêm dòng kết không? [LLM_Q3_CAM]"}),
+            _tool_resp("write_file", {"path": "bao_cao.txt", "content": "Hoàn thành B4"}),
+            _text_resp("Đã tạo bao_cao.txt."),
+            _text_resp("Tác vụ mới độc lập."),
+        ]
+    )
+    in_buf = io.StringIO(
+        "Tạo ghi chú mới\n"
+        "Tên tệp là bao_cao.txt\n"
+        "Nội dung là Hoàn thành B4\n"
+        "Không ghi thêm, lưu ngay\n"
+        "Xin chào lượt mới\n"
+        "/thoát\n"
+    )
+    out_buf = io.StringIO()
+    ws = tmp_path / "ws"
+    rc = cli.run_cli_session(
+        workspace_root=ws,
+        home_dir=tmp_path / "home",
+        config_name="A",
+        once_prompt=None,
+        in_stream=in_buf,
+        out_stream=out_buf,
+        llm_client=llm,
+    )
+    assert rc == 0
+    assert (ws / "bao_cao.txt").read_text(encoding="utf-8") == "Hoàn thành B4"
+
+    # Task 4 (index 3, where write_file ran) must contain original request + all 3 answers in exact order
+    fourth_task_prompt = llm.seen_user_messages[3]
+    p0 = fourth_task_prompt.find("Tạo ghi chú mới")
+    p1 = fourth_task_prompt.find("Tên tệp là bao_cao.txt")
+    p2 = fourth_task_prompt.find("Nội dung là Hoàn thành B4")
+    p3 = fourth_task_prompt.find("Không ghi thêm, lưu ngay")
+    assert 0 <= p0 < p1 < p2 < p3
+
+    for msg in llm.seen_user_messages:
+        assert "LLM_Q1_CAM" not in msg
+        assert "LLM_Q2_CAM" not in msg
+        assert "LLM_Q3_CAM" not in msg
+
+    # After task completes, next independent turn must start with clean state
+    fresh_turn_prompt = llm.seen_user_messages[-1]
+    assert fresh_turn_prompt == "Xin chào lượt mới"
+    assert "Tạo ghi chú mới" not in fresh_turn_prompt
+    assert "Tên tệp là bao_cao.txt" not in fresh_turn_prompt
+
+
+def test_cli_shows_already_done_warning_when_agent_asks_user_after_a_write(tmp_path: Path):
+    llm = StubLLM(
+        [
+            _tool_resp("write_file", {"path": "buoc1.txt", "content": "xong"}),
+            _tool_resp("ask_user", {"question": "Bạn muốn làm gì tiếp theo?"}),
+        ]
+    )
+    out_buf = io.StringIO()
+    ws = tmp_path / "ws"
+    rc = cli.run_cli_session(
+        workspace_root=ws,
+        home_dir=tmp_path / "home",
+        config_name="A",
+        once_prompt="Tạo buoc1.txt rồi hỏi tôi bước tiếp",
+        in_stream=io.StringIO(""),
+        out_stream=out_buf,
+        llm_client=llm,
+    )
+    output = out_buf.getvalue()
+    assert rc == 0
+    assert (ws / "buoc1.txt").exists()
+    assert "ĐÃ được thực hiện" in output
+    assert "write_file(buoc1.txt)" in output

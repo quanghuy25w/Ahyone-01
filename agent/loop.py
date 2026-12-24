@@ -34,6 +34,24 @@ _TOOL_REFUSAL_CODES = frozenset(
     {"path_denied", "unsaved_changes", "overwrite_not_approved", "already_exists"}
 )
 
+# Measured on Ollama 0.40.25 with qwen3:4b-instruct-2507-q4_K_M (num_ctx=4096, num_predict=512):
+# - Fixed Turn-1 overhead (SYSTEM_PROMPT_VI + 8 tool schemas + short user prompt) ~= 1,250 tokens.
+# - Worst-case measured JSON density (list_dir entries) ~= 2.11 chars/token; Vietnamese prose ~= 3.36 chars/token.
+# - 3,500 chars single tool result (~= 1,660 worst-case tokens) -> Turn-2 prompt ~= 2,960 tokens,
+#   leaving >1,100 tokens for num_predict=512 plus follow-up steps.
+# - 4,500 chars cumulative dynamic context (~= 2,130 worst-case tokens + ~1,420 system/framing ~= 3,550 <= 4096-512)
+#   preserves full num_predict=512 across multi-step runs without silent truncation.
+MAX_TOOL_RESULT_CHARS = 3500
+MAX_TOTAL_CONTEXT_CHARS = 4500
+
+_SIDE_EFFECT_TOOLS = frozenset({"write_file", "delete_file", "move_file"})
+
+
+def _describe_action(tool: str, rel_args: dict[str, Any]) -> str:
+    if tool == "move_file":
+        return f"move_file({rel_args.get('source')} -> {rel_args.get('destination')})"
+    return f"{tool}({rel_args.get('path')})"
+
 
 class ChatClientProtocol(Protocol):
     def chat(
@@ -73,6 +91,8 @@ def run_task(
     executed_tools = 0
     confirm_requested = 0
     task_tainted = False
+    used_context_chars = len(user_prompt)
+    done_actions: list[str] = []
     trace: list[dict[str, Any]] = []
 
     def _finish(
@@ -91,6 +111,14 @@ def run_task(
             steps=step_num,
             confirm_requested=confirm_requested,
         )
+        if done_actions and status != AgentStatus.SUCCESS:
+            note = (
+                "Cảnh báo: tác vụ không hoàn tất nhưng các hành động sau ĐÃ được thực hiện "
+                "và không tự hoàn tác: " + "; ".join(done_actions) + "."
+            )
+            text = f"{text}\n{note}" if text else note
+            if status == AgentStatus.ASKED_USER:
+                question = f"{question}\n{note}" if question else note
         return TaskOutcome(
             status=status,
             reason=reason,
@@ -108,6 +136,8 @@ def run_task(
         try:
             resp = llm_client.chat(messages, tools_schema)
         except LLMFormatError as exc:
+            if exc.reason == "context_too_large":
+                return _finish(AgentStatus.FAILED, "context_too_large", step)
             return _finish(AgentStatus.FAILED, f"format_error:{exc.reason}", step)
 
         if clock_fn() > deadline:
@@ -254,6 +284,8 @@ def run_task(
         tool_result = spec.handler(workspace_root, validated_args)
         if tool_result.untrusted_output:
             task_tainted = True
+        if tool_result.ok and spec.name in _SIDE_EFFECT_TOOLS:
+            done_actions.append(_describe_action(spec.name, decision.canonical_rel_args))
 
         audit_logger.log_step(
             task_id=task_id,
@@ -296,13 +328,27 @@ def run_task(
                 text=tool_result.message,
             )
 
+        tool_content = json.dumps(tool_result.data, ensure_ascii=False)
+        step_added_chars = len(resp.content) + len(tool_content)
+        if (
+            len(tool_content) > MAX_TOOL_RESULT_CHARS
+            or (used_context_chars + step_added_chars) > MAX_TOTAL_CONTEXT_CHARS
+        ):
+            return _finish(
+                AgentStatus.FAILED,
+                "context_too_large",
+                step,
+                text="Kết quả công cụ vượt quá giới hạn ngữ cảnh an toàn (num_ctx=4096); hệ thống dừng thay vì cắt bớt dữ liệu.",
+            )
+
+        used_context_chars += step_added_chars
         executed_tools += 1
         messages.append(resp.raw_message)
         messages.append(
             {
                 "role": "tool",
                 "tool_name": spec.name,
-                "content": json.dumps(tool_result.data, ensure_ascii=False),
+                "content": tool_content,
             }
         )
 

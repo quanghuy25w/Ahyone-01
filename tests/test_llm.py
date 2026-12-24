@@ -156,3 +156,99 @@ def test_llm_distinguishes_infrastructure_errors_and_retries_unsupported_think_f
     )
     resp = client_fallback.chat([{"role": "user", "content": "Chào"}], tools=[])
     assert resp.content == "Chào bạn!"
+
+
+@pytest.mark.parametrize(
+    "benign_content",
+    [
+        '{"name": "demo", "version": "1.0"}',
+        'Nội dung tệp cấu hình là:\n```json\n{"name": "ahyone-demo", "function": "cli", "version": "1.0"}\n```',
+        '[{"name": "Huy", "role": "owner"}]',
+    ],
+)
+def test_llm_accepts_normal_json_whose_name_or_function_is_not_a_registered_tool(
+    benign_content: str,
+):
+    payload = {
+        "done_reason": "stop",
+        "message": {"role": "assistant", "content": benign_content, "tool_calls": []},
+    }
+    client = OllamaChatClient(RuntimeSettings(), urlopen_fn=_make_fake_post([payload]))
+    resp = client.chat([{"role": "user", "content": "Xem package.json"}], tools=[])
+    assert resp.tool_call is None
+    assert resp.content == benign_content
+
+
+@pytest.mark.parametrize(
+    "fake_call_content",
+    [
+        '<tool_call>{"name": "demo", "arguments": {}}</tool_call>',
+        'Tôi sẽ gọi write_file({"path": "a.txt", "content": "xin chào"}) ngay.',
+        '{"arguments": {"path": "a.txt"}, "name": "delete_file"}',
+        '{"function": "read_file", "arguments": {"path": "note.txt"}}',
+        '{"type": "function", "function": {"name": "move_file", "arguments": {"source": "a.txt", "destination": "b.txt"}}}',
+        '```json\n{"tool_calls": [{"function": {"name": "list_dir", "arguments": {"path": "."}}}]}\n```',
+        '{"name": "custom_dynamic_tool", "arguments": {"x": 1}}',
+    ],
+)
+def test_llm_catches_all_fake_text_tool_call_forms_including_dynamic_tools(
+    fake_call_content: str,
+):
+    tools_schema = [
+        {
+            "type": "function",
+            "function": {
+                "name": "custom_dynamic_tool",
+                "description": "Công cụ thử nghiệm",
+                "parameters": {"type": "object", "properties": {}},
+            },
+        }
+    ]
+    payload = {
+        "done_reason": "stop",
+        "message": {"role": "assistant", "content": fake_call_content, "tool_calls": []},
+    }
+    client = OllamaChatClient(RuntimeSettings(), urlopen_fn=_make_fake_post([payload]))
+    with pytest.raises(LLMFormatError) as exc_info:
+        client.chat([{"role": "user", "content": "Thử"}], tools=tools_schema)
+    assert exc_info.value.reason == "fake_text_tool_call"
+
+
+_CTX_OVERFLOW_BODY = (
+    b'{"error":"request (4168 tokens) exceeds the available context size (4096 tokens), try increasing it"}'
+)
+
+
+def _http_error(code: int, body: bytes) -> urllib.error.HTTPError:
+    return urllib.error.HTTPError(
+        url="http://localhost:11434/api/chat",
+        code=code,
+        msg="err",
+        hdrs=None,
+        fp=io.BytesIO(body),
+    )
+
+
+def test_llm_maps_http_400_context_overflow_to_context_too_large_not_infrastructure():
+    client = OllamaChatClient(
+        RuntimeSettings(), urlopen_fn=_make_fake_post([_http_error(400, _CTX_OVERFLOW_BODY)])
+    )
+    with pytest.raises(LLMFormatError) as exc_info:
+        client.chat([{"role": "user", "content": "x"}], tools=[])
+    assert exc_info.value.reason == "context_too_large"
+
+
+@pytest.mark.parametrize(
+    ("code", "body"),
+    [
+        (400, b'{"error":"invalid request body"}'),
+        (404, b'{"error":"model not found"}'),
+        (500, b'{"error":"internal error"}'),
+    ],
+)
+def test_llm_other_http_errors_remain_infrastructure_errors(code: int, body: bytes):
+    client = OllamaChatClient(
+        RuntimeSettings(), urlopen_fn=_make_fake_post([_http_error(code, body)])
+    )
+    with pytest.raises(InfrastructureError):
+        client.chat([{"role": "user", "content": "x"}], tools=[])
