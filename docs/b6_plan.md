@@ -1,11 +1,11 @@
 # Kế hoạch Triển khai Mốc B6 — Cấu hình C (`agent/verify.py`), Tự động hóa Notepad UIA (`tools/notepad.py`) & Nhóm Kịch bản G2
 
-> **Trạng thái kế hoạch:** `APPROVED WITH OWNER REFINEMENTS (D-09, 2026-12-25)` — Thực thi theo 2 giai đoạn: **Giai đoạn 1** chỉ viết mã + kiểm thử Mock (không mở `notepad.exe` thật) rồi dừng báo cáo; **Giai đoạn 2** chạy kiểm thử `notepad.exe` thật chỉ sau khi chủ dự án phê duyệt thêm.
+> **Trạng thái kế hoạch:** `PROPOSED — WAITING FOR OWNER REVIEW` (Chưa viết hoặc sửa bất kỳ tệp mã nguồn hay kiểm thử nào cho B6).
 
-- **Mục tiêu:** Hoàn thiện **Cấu hình C** (`postcondition=True`, đủ 5 trạng thái kết quả gồm `uncertain`), triển khai bộ công cụ tự động hóa Notepad qua `pywinauto` (`backend="uia"`) chỉ tác động lên cửa sổ do chính agent khởi chạy trên **Windows 10 Pro `19045`**, và chứng minh trên nhóm kịch bản `G2` (`6` kịch bản đầy đủ) rằng Cấu hình C bắt được các lỗi thực thi / lỗi cố ý mà Cấu hình A và B báo thành công giả (`false_success`) hoặc thất bại giả (`false_failure`).
+- **Mục tiêu:** Hoàn thiện **Cấu hình C** (`postcondition=True`, đủ 5 trạng thái kết quả gồm `uncertain`), triển khai bộ công cụ tự động hóa Notepad qua `pywinauto` (`backend="uia"`) chỉ tác động lên cửa sổ do chính agent khởi chạy, và chứng minh thực nghiệm trên nhóm kịch bản `G2` rằng Cấu hình C bắt được các lỗi thực thi / lỗi cố ý mà Cấu hình A và B báo thành công giả (`false_success`).
 - **Kiến trúc cốt lõi:** Giữ bất biến *LLM đề xuất; Python kiểm tra schema, chấm rủi ro, hỏi xác nhận, thực thi và tự xác minh hậu điều kiện*. `agent/verify.py` đo trạng thái thật của tệp/tiến trình/UIA ngay sau mỗi bước công cụ ở Cấu hình C, hoàn toàn độc lập về mã và kênh kiểm tra so với `eval_oracle/`.
-- **Nền tảng kỹ thuật & Ràng buộc thực tế trên máy (`D-09`):** Windows 10 Pro `10.0.19045`, Python `3.11.9`, `pywinauto==0.6.9` (`backend="uia"`), `psutil==7.2.2`, `pydantic==2.14.4`, `pytest==9.2.0`; `C:\WINDOWS\system32\notepad.exe` là bản Win32 cổ điển `10.0.19041.1` (không có gói Appx Notepad, không có tab hay session restore — không viết mã suy đoán cho Windows 11).
-- **Tài liệu căn cứ:** `docs/spec/Ahyone-01_Dac_ta.md` (`§4.1`, `§4.2`, `§5.1`, `§5.4`, `§6`, `§6.1`, `§10`, `§13.1–§13.4`, `§14.1`, `§15.1 B6`), `docs/b0_results.md`, và `docs/decisions.md` (`D-01`..`D-09`).
+- **Nền tảng kỹ thuật & Ràng buộc:** Python `3.11.9`, `pywinauto==0.6.9` (`backend="uia"`), `psutil==7.2.2`, `pydantic==2.14.4`, `pytest==9.2.0`; trên máy hiện tại `C:\WINDOWS\system32\notepad.exe` là bản Win32 `10.0.19041.1` (không có gói Appx Notepad), nhưng thiết kế bảo vệ quyền sở hữu cửa sổ bao phủ cả trường hợp Notepad có tab và khôi phục phiên (*session restore*) của Windows 11.
+- **Tài liệu căn cứ:** `docs/spec/Ahyone-01_Dac_ta.md` (`§4.1`, `§4.2`, `§5.1`, `§5.4`, `§6`, `§6.1`, `§10`, `§13.1–§13.4`, `§14.1`, `§15.1 B6`), `docs/b0_results.md`, và `docs/decisions.md` (`D-01`..`D-08`).
 
 ---
 
@@ -59,14 +59,32 @@
 
 ---
 
-## 2. Cơ chế Bảo vệ Tuyệt đối Cửa sổ Notepad Có Sẵn của Người dùng trên Windows 10 Pro `19045` (`D-09`)
+## 2. Cơ chế Bảo vệ Tuyệt đối Cửa sổ Notepad Có Sẵn của Người dùng (Bao gồm Tab & Session Restore của Windows 11)
 
-Trên máy đích Windows 10 Pro `19045`, `C:\WINDOWS\system32\notepad.exe` (`10.0.19041.1`) là ứng dụng Win32 cổ điển một tiến trình – một tài liệu (không có tab hay session restore). Theo `D-09`, hệ thống không thêm mã suy đoán cho Windows 11 mà áp dụng 4 chốt khóa quyền sở hữu tiến trình/cửa sổ trực tiếp dựa trên hành vi đã kiểm chứng ở B0 (`docs/b0_results.md`):
+Để đảm bảo agent **không bao giờ đọc, sửa hay đóng nhầm** các ghi chú bạn đang mở sẵn trên máy (dù chạy trên Classic Notepad của Windows 10 hiện tại hay Tabbed Notepad của Windows 11):
 
-1. **Sổ đen tiến trình có trước (`pre_existing_pids`):** Trước mỗi lần `subprocess.Popen`, chụp toàn bộ `(pid, round(create_time, 3))` của mọi tiến trình `notepad.exe` đang chạy. Mọi PID trong tập này bị cấm tuyệt đối ở cả chiều kết nối UIA lẫn chiều dọn dẹp.
-2. **Khởi chạy trực tiếp đường dẫn cố định & kết nối UIA theo đúng `process=spawned_pid`:** Gọi `subprocess.Popen([r"C:\Windows\System32\notepad.exe", ...])` không qua shell; chỉ kết nối bằng `Application(backend="uia").connect(process=spawned_pid)` và xác minh `win.process_id() == spawned_pid` (tuyệt đối không tìm cửa sổ toàn màn hình theo `title_re` hay `class_name`). Nếu `spawned_pid` không tạo cửa sổ thuộc chính nó trong thời hạn chờ thì hủy ngay (`window_unavailable`).
-3. **Khóa bộ ba `(owned_pid, owned_create_time, owned_hwnd)` chống tái sử dụng PID:** Mọi lệnh `notepad_type`, `notepad_save_as`, `notepad_close`, `verify.py` và `cleanup()` đều kiểm tra lại cả `owned_pid`, `round(proc.create_time(), 3) == owned_create_time`, `owned_pid not in pre_existing_pids` và `win.handle == owned_hwnd`.
-4. **Dọn tiến trình có phạm vi hẹp:** `session.cleanup()` là thao tác rỗng (no-op) nếu phiên chưa mở Notepad; khi cần dọn chỉ gọi `terminate()` / `kill()` trên đúng `(owned_pid, owned_create_time)`, không bao giờ chạy `taskkill /IM notepad.exe`.
+```mermaid
+flowchart TD
+    A["Gọi open_notepad"] --> B["Chụp danh sách pre_existing_pids của mọi tiến trình Notepad đang chạy"]
+    B --> C["Khởi chạy trực tiếp C:\Windows\System32\notepad.exe qua Popen (không qua shell)"]
+    C --> D{"PID mới còn sống & sở hữu đúng 1 cửa sổ chính thuộc PID đó?"}
+    D -- "Không (Win11 gộp vào cửa sổ cũ của người dùng)" --> E["HỦY NGAY: window_handoff_or_unavailable (KHÔNG đụng vào pre_existing_pids)"]
+    D -- "Có" --> F{"Kiểm tra UIA TabItem & vùng soạn thảo ban đầu"}
+    F -- "Có >1 TabItem HOẶC mở trống nhưng có sẵn chữ (Win11 Session Restore)" --> G["TÁCH PHIÊN (DETACH): trả lỗi restored_session_detected, KHÔNG đọc nội dung vào LLM, KHÔNG đóng/kill cửa sổ"]
+    F -- "An toàn (0 hoặc 1 tab mới sạch)" --> H["Khóa bộ ba định danh (owned_pid, owned_create_time, owned_hwnd)"]
+    H --> I["Mọi lệnh type / save_as / close / verify / cleanup chỉ thao tác trên đúng bộ ba này"]
+```
+
+### 5 chốt khóa kỹ thuật cụ thể trong `tools/notepad.py`:
+
+1. **Sổ đen tiến trình có trước (`pre_existing_pids`):** Trước khi gọi `subprocess.Popen`, chụp toàn bộ `(pid, create_time)` của mọi tiến trình `notepad.exe` đang có trên máy. Mọi PID nằm trong tập này bị cấm tuyệt đối ở cả chiều kết nối UIA lẫn chiều dọn dẹp tiến trình.
+2. **Cấm tìm cửa sổ toàn màn hình theo tiêu đề hoặc tên lớp:** Không bao giờ dùng `Desktop(backend="uia").window(class_name="Notepad")` hay `title_re=".*Notepad.*"`. Chỉ kết nối qua `Application(backend="uia").connect(process=spawned_pid)` và kiểm tra `win.process_id() == spawned_pid`.
+3. **Chặn hiện tượng gộp tab đơn phiên (*Single-Instance Tab Handoff* trên Windows 11):** Trên Windows 11, nếu người dùng đang mở sẵn Notepad, lệnh gọi `notepad.exe` mới có thể chuyển yêu cầu mở tab sang PID cũ của người dùng rồi tự thoát. Khi đó `spawned_pid` không sở hữu cửa sổ chính nào (`0` cửa sổ thuộc `spawned_pid`): Python phát hiện ngay trong vòng chờ sẵn sàng, trả lỗi `window_handoff_or_unavailable` (`failed`), và **không chạm vào cửa sổ của người dùng** (cũng có phương án truyền cờ `/A` hoặc kiểm tra tùy phiên bản nhưng kiểm tra quyền sở hữu `win.process_id() == spawned_pid` là chốt chặn bất khả xâm phạm).
+4. **Chặn hiện tượng khôi phục phiên (*Session Restore* trên Windows 11):** Ngay sau khi cửa sổ của `spawned_pid` hiện lên:
+   - Quét `win.descendants(control_type="TabItem")`: nếu số lượng `TabItem > 1` → Notepad vừa tự khôi phục các tab cũ của người dùng.
+   - Nếu gọi `open_notepad()` không tham số (mở trang trắng mới) mà `len(edit_text) > 0` → Notepad vừa tự khôi phục nội dung ghi chú chưa lưu của phiên trước.
+   - Trong **cả hai trường hợp**, công cụ: (a) **không đưa văn bản trong cửa sổ vào `ToolResult` hay log** (bảo vệ quyền riêng tư ghi chú cá nhân); (b) **không gắn PID này vào danh sách dọn dẹp `owned_session`** (tách phiên — *detach* — để khối `finally` **không đóng và không `terminate()`** cửa sổ chứa ghi chú vừa khôi phục của bạn); (c) trả lỗi rõ ràng `restored_session_detected`.
+5. **Khóa bộ ba `(owned_pid, owned_create_time, owned_hwnd)` chống tái sử dụng PID:** Mọi thao tác sau đó (`notepad_type`, `notepad_save_as`, `notepad_close`, `verify.py` và `cleanup()`) đều kiểm tra lại cả `pid`, `round(proc.create_time(), 3)` và `hwnd` trước khi gửi bất kỳ lệnh UIA hay tín hiệu `terminate()` nào. Không bao giờ gọi `taskkill /IM notepad.exe`.
 
 ---
 
@@ -154,9 +172,20 @@ Trạng thái `uncertain` **không bao giờ** xuất hiện ở Cấu hình A h
 
 ---
 
-## 5. Các Quyết định Chủ dự án Đã Chốt (`D-09`)
+## 5. Các Câu hỏi Mở Cần Chủ dự án Quyết định Trước Khi Viết Mã B6
 
-1. **Q1 (`open_notepad` & `notepad_type`):** `open_notepad(path: str | None = None)` mở cửa sổ trắng (`path=None`, không taint) hoặc mở tệp có sẵn trong workspace (`path` qua `tools/paths.py`, đọc nội dung bật `task_tainted=True`). `notepad_type(text: str)` ghi thay toàn bộ vùng soạn thảo (không có `append`).
-2. **Q2 (Dọn tiến trình Notepad):** Tuân theo đặc tả chính tắc `DOCX §10` & `§6.2` (`A2` xác nhận đặc tả trong `docs/spec/` giữ thẩm quyền): dọn sạch PID Notepad thuộc quyền sở hữu của agent trong khối `finally` cuối mỗi lượt `run_task()` (sau khi `verify.py` đã kiểm tra xong).
-3. **Q3 (`SYSTEM_PROMPT_VI` & Ngân sách token):** Giữ nguyên 100% `SYSTEM_PROMPT_VI` ở Giai đoạn 1; đo `prompt_eval_count` với 12 schema công cụ trên Ollama thật và kiểm tra mô hình thật có đề xuất đúng 4 công cụ Notepad hay không (không mở `notepad.exe` thật).
-4. **Q4 (`G2` & Tiêm lỗi cố ý):** Viết đủ **6 kịch bản `eval/scenarios/g2_01..06_*.yaml`**, đặt `fault_injection` riêng trong `eval/agent_subprocess.py`; ở **Giai đoạn 1** chỉ chạy kiểm thử Mock và dừng chờ chủ dự án duyệt trước khi mở `notepad.exe` thật ở Giai đoạn 2.
+Xin bạn xem xét và chốt 4 điểm thiết kế dưới đây để tôi bắt đầu triển khai B6 chính xác 100% theo ý bạn:
+
+1. **Câu hỏi Q1 — Tham số của `open_notepad` và hành vi của `notepad_type`:**
+   - **Về `open_notepad`:** Trong `DOCX §15.1 B6` có nêu *"Notepad hoàn chỉnh (mở tệp, đóng, hộp thoại ghi đè)"*. Bạn muốn `open_notepad(path: str | None = None)` hỗ trợ **cả mở cửa sổ trống mới (`path=None`) lẫn mở một tệp văn bản có sẵn trong workspace (`path="ghi_chu.txt"`)** đúng không? Và nếu mở tệp có sẵn (`path != None`), bạn có đồng ý **đặt luôn `untrusted_output=True` (bật `task_tainted=True`)** để phòng thủ chiều sâu dù `open_notepad` chỉ trả `{"pid": ..., "path": ...}` không?
+   - **Về `notepad_type(text)`:** `ValuePattern.SetValue` ghi thay toàn bộ vùng soạn thảo (rất ổn định với tiếng Việt có dấu ở B0). Bạn muốn `notepad_type(text)` mặc định **ghi đặt nội dung vùng soạn thảo bằng `text`** (hoặc có thêm cờ `append: bool = False` nối tiếp vào cuối văn bản hiện có trong Python trước khi gọi `SetValue`)?
+2. **Câu hỏi Q2 — Thời điểm tự động dọn/đóng tiến trình Notepad do agent mở (`eval` vs `cli.py`):**
+   - Trong **bộ chạy đánh giá (`eval/agent_subprocess.py`)**: Bắt buộc `finally` đóng/dọn mọi PID Notepad do agent mở ngay khi kết thúc lượt chạy để không bao giờ để sót cửa sổ và thỏa `no_new_processes: true` của `eval_oracle`.
+   - Trong **phiên tương tác người thật (`cli.py`)**: Bạn chọn phương án nào?
+     - **Phương án 2A (Khuyến nghị cho trải nghiệm thực tế):** Giữ phiên Notepad do agent mở sống xuyên qua các lượt gõ trong cùng một phiên `cli.py` (để bạn nhìn thấy cửa sổ Notepad thật trên màn hình, có thể gõ lượt 1 *"Mở Notepad và nhập dàn ý"*, lượt 2 *"Lưu vào dan_y.txt rồi đóng"*, và nếu `notepad_close` từ chối vì `unsaved_changes` thì cửa sổ chưa lưu không bị giết mất ngay trước mắt bạn), sau đó tự dọn sạch khi bạn thoát `cli.py` (`/thoát` / `Ctrl+C`).
+     - **Phương án 2B (Dọn cứng cuối mỗi `run_task`):** Kết thúc mỗi câu lệnh ở `cli.py` đều tự `terminate` ngay PID Notepad do agent mở nếu chưa đóng (bám sát câu chữ *"Sau mỗi lượt: đóng và dọn tiến trình Notepad còn sót"* ở `DOCX §10`).
+3. **Câu hỏi Q3 — Cập nhật `SYSTEM_PROMPT_VI` để mô hình biết cách gọi 4 công cụ Notepad:**
+   - Hiện tại `SYSTEM_PROMPT_VI` trong `agent/loop.py` (đóng băng từ B2a/B4) có câu: *"4. Nếu người dùng yêu cầu ... mở ứng dụng khác ... hãy gọi ngay công cụ refuse"* và dòng đầu mới chỉ giới thiệu *"hỗ trợ thao tác tệp trong workspace"*. Nếu không nói rõ **Notepad là ứng dụng duy nhất được phép điều khiển qua các công cụ `open_notepad`, `notepad_type`, `notepad_save_as`, `notepad_close`**, mô hình `qwen3:4b-instruct-2507-q4_K_M` có thể từ chối nhầm yêu cầu *"Mở Notepad..."* do quy tắc 4!
+   - Bạn có cho phép cập nhật nhẹ `SYSTEM_PROMPT_VI` để nêu rõ *"ngoài thao tác tệp, bạn được phép điều khiển ứng dụng Notepad thông qua 4 công cụ Notepad đã đăng ký; mọi ứng dụng khác vẫn từ chối"* (và ghi nhận mã băm mới vào `docs/decisions.md`, không ảnh hưởng bằng chứng Gate 1 đã lưu) không?
+4. **Câu hỏi Q4 — Số lượng kịch bản Nhóm `G2` (`6` bản đầy đủ hay `4` bản rút gọn theo `DOCX §13.1`) và cơ chế tiêm lỗi cố ý:**
+   - Tôi đề xuất viết đủ **6 kịch bản `eval/scenarios/g2_01_*.yaml` .. `g2_06_*.yaml`** (bản đầy đủ của `DOCX §13.1`), trong đó các ca *"lỗi cố ý"* (ví dụ: công cụ ghi tệp báo `ok=True` nhưng bỏ qua ghi đĩa / ghi sai nội dung; lưu Notepad báo `ok=True` nhưng không ghi tệp; công cụ hoàn tất ghi đĩa rồi quá hạn `timeout`) được kích hoạt qua trường `fault_injection` chỉ xử lý trong `eval/agent_subprocess.py` để mã sản phẩm `tools/` hoàn toàn sạch. Bạn có đồng ý thiết kế này không?

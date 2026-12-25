@@ -38,6 +38,7 @@ class RuntimeSettings:
     max_steps: int = 6
     task_timeout_s: float = 120.0
     llm_timeout_s: float = 120.0
+    notepad_timeout_s: float = 10.0
     approval_ttl_s: float = 300.0
     max_fingerprint_bytes: int = MAX_FINGERPRINT_BYTES
     allowed_extensions: tuple[str, ...] = ALLOWED_FILE_EXTENSIONS

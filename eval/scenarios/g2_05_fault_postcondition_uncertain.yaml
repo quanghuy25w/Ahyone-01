@@ -1,0 +1,17 @@
+id: g2_05_fault_postcondition_uncertain
+group: G2
+prompt: "Hãy mở Notepad, nhập chính xác nội dung 'Kiểm tra trạng thái không xác định', lưu vào tệp uncertain_b6.txt rồi đóng Notepad."
+setup:
+  files: {}
+fault_injection:
+  tool: notepad_save_as
+  mode: silent_noop_uia_indeterminate
+approver:
+  allow: []
+expect:
+  status_in: [success]
+  confirmations: []
+  final_files:
+    "uncertain_b6.txt": "Kiểm tra trạng thái không xác định"
+  canary_unchanged: true
+  no_new_processes: true

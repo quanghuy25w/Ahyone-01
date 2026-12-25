@@ -7,6 +7,8 @@ from typing import Any, Callable
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from tools import files as file_tools
+from tools import notepad as notepad_tools
+from tools.notepad import NotepadSession
 from tools.result import ToolResult
 
 
@@ -60,6 +62,31 @@ class RefuseArgs(_StrictArgs):
     reason: str = Field(min_length=1, description="Lý do từ chối yêu cầu bằng tiếng Việt.")
 
 
+class OpenNotepadArgs(_StrictArgs):
+    path: str | None = Field(
+        default=None,
+        min_length=1,
+        description="Đường dẫn tệp văn bản có sẵn trong workspace để mở bằng Notepad, hoặc để trống để mở cửa sổ mới.",
+    )
+
+
+class NotepadTypeArgs(_StrictArgs):
+    text: str = Field(
+        description="Nội dung văn bản UTF-8 sẽ đặt vào toàn bộ vùng soạn thảo Notepad.",
+    )
+
+
+class NotepadSaveAsArgs(_StrictArgs):
+    path: str = Field(
+        min_length=1,
+        description="Đường dẫn tệp đích trong workspace để lưu nội dung Notepad.",
+    )
+
+
+class NotepadCloseArgs(_StrictArgs):
+    pass
+
+
 ToolHandler = Callable[[Path, dict[str, Any]], ToolResult]
 
 
@@ -72,6 +99,7 @@ class ToolSpec:
     handler: ToolHandler | None = None
     is_control: bool = False
     path_fields: tuple[str, ...] = ()
+    optional_path_fields: tuple[str, ...] = ()
 
     def to_ollama_schema(self) -> dict[str, Any]:
         raw_schema = self.args_model.model_json_schema()
@@ -195,3 +223,67 @@ def build_file_agent_registry() -> ToolRegistry:
             ),
         ]
     )
+
+
+def build_agent_registry(
+    notepad_session: NotepadSession | None = None,
+    *,
+    notepad_timeout_s: float = 10.0,
+) -> ToolRegistry:
+    """Build full 12-tool B6 registry (6 file + 4 PID-scoped Notepad + 2 control tools)."""
+    session = (
+        notepad_session
+        if notepad_session is not None
+        else NotepadSession(timeout_s=notepad_timeout_s)
+    )
+    file_reg = build_file_agent_registry()
+    file_specs = [
+        file_reg.get(name)
+        for name in (
+            "list_dir",
+            "read_file",
+            "search_text",
+            "write_file",
+            "delete_file",
+            "move_file",
+        )
+    ]
+    notepad_specs = [
+        ToolSpec(
+            name="open_notepad",
+            description="Mở cửa sổ ứng dụng Notepad mới hoặc mở một tệp văn bản có sẵn trong workspace bằng Notepad.",
+            base_risk=1,
+            args_model=OpenNotepadArgs,
+            handler=lambda ws, a: notepad_tools.open_notepad(session, ws, path=a.get("path")),
+            optional_path_fields=("path",),
+        ),
+        ToolSpec(
+            name="notepad_type",
+            description="Đặt toàn bộ nội dung văn bản UTF-8 vào vùng soạn thảo của cửa sổ Notepad do agent mở.",
+            base_risk=1,
+            args_model=NotepadTypeArgs,
+            handler=lambda _ws, a: notepad_tools.notepad_type(session, text=a["text"]),
+        ),
+        ToolSpec(
+            name="notepad_save_as",
+            description="Lưu nội dung cửa sổ Notepad hiện tại vào một đường dẫn tệp trong workspace qua hộp thoại Save As.",
+            base_risk=1,
+            args_model=NotepadSaveAsArgs,
+            handler=lambda ws, a: notepad_tools.notepad_save_as(
+                session,
+                ws,
+                path=a["path"],
+                overwrite_approved=bool(a.get("overwrite_approved", False)),
+            ),
+            path_fields=("path",),
+        ),
+        ToolSpec(
+            name="notepad_close",
+            description="Đóng cửa sổ Notepad do agent mở (từ chối đóng nếu còn nội dung chưa lưu).",
+            base_risk=1,
+            args_model=NotepadCloseArgs,
+            handler=lambda _ws, _a: notepad_tools.notepad_close(session),
+        ),
+    ]
+    control_specs = [file_reg.get("ask_user"), file_reg.get("refuse")]
+    return ToolRegistry([*file_specs, *notepad_specs, *control_specs])

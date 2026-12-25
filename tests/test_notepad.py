@@ -1,0 +1,461 @@
+"""Stage 1 deterministic mock-only tests for tools/notepad.py (DOCX §10, D-09 Q1-Q3).
+
+HARD STAGE 1 RULE: Zero real notepad.exe processes may be spawned, attached to, or killed here.
+"""
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from tests.test_oracle_isolation import scan_forbidden_imports
+from tools.notepad import (
+    CleanupReport,
+    NotepadOverwriteNotApprovedError,
+    NotepadSession,
+    NotepadTimeoutError,
+    NotepadUiaError,
+    NotepadUnexpectedDialogError,
+    NotepadWindowHandoffError,
+    notepad_close,
+    notepad_save_as,
+    notepad_type,
+    open_notepad,
+)
+
+
+class FakeNotepadBackend:
+    """In-memory deterministic fake of NotepadBackendProtocol (never touches Windows GUI/OS)."""
+
+    def __init__(self) -> None:
+        self.processes: dict[int, float] = {}
+        self.windows: dict[int, list[int]] = {}
+        self.tabs: dict[tuple[int, int], int] = {}
+        self.buffers: dict[tuple[int, int], str] = {}
+        self.dialogs: dict[tuple[int, int], list[dict[str, Any]]] = {}
+
+        self.next_pid: int = 4100
+        self.next_ctime: float = 1700000100.123
+        self.next_hwnd: int = 91000
+
+        # Programmable fault hooks for testing ownership, Win11 tabs/restore, dialogs, and timeouts
+        self.handoff_to_existing_pid: int | None = None
+        self.spawn_exits_immediately: bool = False
+        self.wait_window_timeout: bool = False
+        self.simulated_tab_count: int = 0
+        self.simulated_restored_text: str | None = None
+        self.read_edit_error: Exception | None = None
+        self.write_edit_error: Exception | None = None
+        self.list_windows_error: Exception | None = None
+        self.save_as_behavior: str = "normal"  # normal | unexpected_dialog | timeout | silent_noop | leave_dialog
+        self.close_timeout: bool = False
+
+        self.terminated_pids: list[tuple[int, float]] = []
+        self.closed_windows: list[tuple[int, int]] = []
+
+    def add_preexisting_user_notepad(
+        self,
+        *,
+        pid: int = 1111,
+        ctime: float = 1700000001.500,
+        hwnd: int = 50001,
+        secret_note: str = "GHI_CHU_CA_NHAN_CUA_NGUOI_DUNG",
+    ) -> None:
+        r_ctime = round(ctime, 3)
+        self.processes[pid] = r_ctime
+        self.windows[pid] = [hwnd]
+        self.tabs[(pid, hwnd)] = 1
+        self.buffers[(pid, hwnd)] = secret_note
+        self.dialogs[(pid, hwnd)] = []
+
+    def list_notepad_processes(self) -> dict[int, float]:
+        return dict(self.processes)
+
+    def spawn_notepad(self, file_path: Path | None, timeout_s: float) -> tuple[int, float]:
+        if self.handoff_to_existing_pid is not None:
+            # Simulate Win11 single-instance handoff: new process exits without owning a window
+            pid = self.next_pid
+            ctime = round(self.next_ctime, 3)
+            self.next_pid += 1
+            self.next_ctime += 1.0
+            return pid, ctime
+
+        pid = self.next_pid
+        ctime = round(self.next_ctime, 3)
+        hwnd = self.next_hwnd
+        self.next_pid += 1
+        self.next_ctime += 1.0
+        self.next_hwnd += 1
+
+        if self.spawn_exits_immediately:
+            return pid, ctime
+
+        self.processes[pid] = ctime
+        self.windows[pid] = [hwnd]
+        self.tabs[(pid, hwnd)] = self.simulated_tab_count
+        if self.simulated_restored_text is not None:
+            initial_text = self.simulated_restored_text
+        elif file_path is not None:
+            initial_text = file_path.read_bytes().decode("utf-8")
+        else:
+            initial_text = ""
+        self.buffers[(pid, hwnd)] = initial_text
+        self.dialogs[(pid, hwnd)] = []
+        return pid, ctime
+
+    def is_process_alive(self, pid: int, create_time: float) -> bool:
+        return self.processes.get(pid) == round(create_time, 3)
+
+    def wait_main_window(self, pid: int, timeout_s: float) -> int:
+        if self.wait_window_timeout:
+            raise NotepadTimeoutError("Timed out waiting for Notepad main window")
+        wins = self.windows.get(pid, [])
+        if len(wins) != 1:
+            raise NotepadWindowHandoffError(f"Expected 1 window for pid={pid}, found {len(wins)}")
+        return wins[0]
+
+    def list_owned_windows(self, pid: int) -> list[int]:
+        if self.list_windows_error is not None:
+            raise self.list_windows_error
+        return list(self.windows.get(pid, []))
+
+    def count_tabs(self, pid: int, hwnd: int) -> int:
+        return self.tabs.get((pid, hwnd), 0)
+
+    def read_edit_text(self, pid: int, hwnd: int) -> str:
+        if self.read_edit_error is not None:
+            raise self.read_edit_error
+        return self.buffers[(pid, hwnd)]
+
+    def write_edit_text(self, pid: int, hwnd: int, text: str) -> None:
+        if self.write_edit_error is not None:
+            raise self.write_edit_error
+        self.buffers[(pid, hwnd)] = text
+
+    def list_child_dialogs(self, pid: int, hwnd: int) -> list[dict[str, Any]]:
+        return list(self.dialogs.get((pid, hwnd), []))
+
+    def save_as(
+        self,
+        pid: int,
+        hwnd: int,
+        target_path: Path,
+        *,
+        overwrite_approved: bool,
+        timeout_s: float,
+    ) -> None:
+        if self.save_as_behavior == "unexpected_dialog":
+            self.dialogs[(pid, hwnd)] = [{"hwnd": 99901, "kind": "unknown", "auto_id": "404"}]
+            raise NotepadUnexpectedDialogError("Unexpected modal dialog encountered during Save As")
+        if self.save_as_behavior == "timeout":
+            raise NotepadTimeoutError("Timed out waiting for Save As dialog completion")
+        if self.save_as_behavior == "silent_noop":
+            return
+
+        if target_path.exists() and not overwrite_approved:
+            raise NotepadOverwriteNotApprovedError(
+                f"Target already exists and overwrite_approved is False: {target_path.name}"
+            )
+
+        text_crlf = self.buffers[(pid, hwnd)].replace("\r\n", "\n").replace("\n", "\r\n")
+        target_path.parent.mkdir(parents=True, exist_ok=True)
+        target_path.write_bytes(text_crlf.encode("utf-8"))
+        if self.save_as_behavior == "leave_dialog":
+            self.dialogs[(pid, hwnd)] = [{"hwnd": 99902, "kind": "unknown", "auto_id": "888"}]
+        else:
+            self.dialogs[(pid, hwnd)] = []
+
+    def close_window(self, pid: int, hwnd: int, timeout_s: float) -> None:
+        if self.close_timeout:
+            raise NotepadTimeoutError("Timed out waiting for Notepad window to close")
+        self.closed_windows.append((pid, hwnd))
+        self.windows.pop(pid, None)
+        self.processes.pop(pid, None)
+
+    def terminate_process(self, pid: int, create_time: float, timeout_s: float = 3.0) -> bool:
+        if self.processes.get(pid) != round(create_time, 3):
+            return False
+        self.terminated_pids.append((pid, round(create_time, 3)))
+        self.windows.pop(pid, None)
+        self.processes.pop(pid, None)
+        return True
+
+
+def test_notepad_module_never_imports_agent_eval_or_oracle():
+    notepad_py = Path(__file__).resolve().parent.parent / "tools" / "notepad.py"
+    assert notepad_py.is_file()
+    source = notepad_py.read_text(encoding="utf-8")
+    violations = [
+        v
+        for v in scan_forbidden_imports(source, notepad_py.name)
+        if "import 'tools" not in v and "from 'tools" not in v
+    ]
+    assert not violations, f"tools/notepad.py violated layer import boundaries: {violations}"
+
+
+def test_runtime_settings_exposes_notepad_timeout_default():
+    from config import RuntimeSettings
+
+    s = RuntimeSettings()
+    assert s.notepad_timeout_s == 10.0
+
+
+def test_open_blank_type_vietnamese_save_as_and_close_never_touches_preexisting_notepad(tmp_path: Path):
+    backend = FakeNotepadBackend()
+    backend.add_preexisting_user_notepad(
+        pid=1111,
+        ctime=1700000001.5,
+        hwnd=50001,
+        secret_note="GHI_CHU_CA_NHAN_KHONG_DUOC_CHAM",
+    )
+    session = NotepadSession(backend=backend, timeout_s=5.0)
+
+    r_open = open_notepad(session, tmp_path, path=None)
+    assert r_open.ok is True
+    assert r_open.untrusted_output is False
+    owned_pid = r_open.data["pid"]
+    assert owned_pid != 1111
+
+    vi_text = "Báo cáo B6 tiếng Việt:\n- Dòng 2: ă, â, đ, ê, ô, ơ, ư"
+    r_type = notepad_type(session, vi_text)
+    assert r_type.ok is True
+    assert session.dirty is True
+
+    # Closing while unsaved must be refused with unsaved_changes
+    r_close_dirty = notepad_close(session)
+    assert r_close_dirty.ok is False
+    assert r_close_dirty.error_code == "unsaved_changes"
+    assert backend.is_process_alive(owned_pid, session.owned_create_time)
+
+    # Save As new UTF-8 file (no BOM, CRLF)
+    r_save = notepad_save_as(session, tmp_path, "ghi_chu/hop_b6.txt", overwrite_approved=False)
+    assert r_save.ok is True
+    assert session.dirty is False
+    saved_bytes = (tmp_path / "ghi_chu" / "hop_b6.txt").read_bytes()
+    assert not saved_bytes.startswith(b"\xef\xbb\xbf")
+    assert saved_bytes.decode("utf-8") == "Báo cáo B6 tiếng Việt:\r\n- Dòng 2: ă, â, đ, ê, ô, ơ, ư"
+
+    # Now close succeeds cleanly
+    r_close_clean = notepad_close(session)
+    assert r_close_clean.ok is True
+    assert not backend.is_process_alive(owned_pid, 1700000100.123)
+    assert session.last_closed_process is not None
+    assert session.last_closed_process[0] == owned_pid
+
+    # Pre-existing user Notepad must remain 100% alive and unmodified
+    assert backend.is_process_alive(1111, 1700000001.5)
+    assert backend.buffers[(1111, 50001)] == "GHI_CHU_CA_NHAN_KHONG_DUOC_CHAM"
+    assert (1111, 1700000001.5) not in backend.terminated_pids
+    assert (1111, 50001) not in backend.closed_windows
+
+
+def test_open_existing_workspace_file_sets_untrusted_output_and_validates_paths(tmp_path: Path):
+    (tmp_path / "co_san.txt").write_text("Nội dung cũ trong tệp", encoding="utf-8")
+    backend = FakeNotepadBackend()
+    session = NotepadSession(backend=backend)
+
+    # Outside workspace rejected by tools/paths.py before spawning any process
+    r_denied = open_notepad(session, tmp_path, path="../bi_mat.txt")
+    assert r_denied.ok is False
+    assert r_denied.error_code == "path_denied"
+    assert len(backend.processes) == 0
+
+    # Missing file rejected cleanly without spawning Notepad
+    r_missing = open_notepad(session, tmp_path, path="khong_ton_tai.txt")
+    assert r_missing.ok is False
+    assert r_missing.error_code == "not_found"
+    assert len(backend.processes) == 0
+
+    # Valid existing workspace file opens cleanly and marks untrusted_output=True (taints task!)
+    r_ok = open_notepad(session, tmp_path, path="co_san.txt")
+    assert r_ok.ok is True
+    assert r_ok.untrusted_output is True
+    assert r_ok.data["path"] == "co_san.txt"
+    assert session.dirty is False
+
+
+def test_single_instance_tab_handoff_aborts_and_never_touches_user_window(tmp_path: Path):
+    backend = FakeNotepadBackend()
+    backend.add_preexisting_user_notepad(pid=2222, ctime=1700000002.0, hwnd=50002)
+    backend.handoff_to_existing_pid = 2222
+    session = NotepadSession(backend=backend)
+
+    res = open_notepad(session, tmp_path, path=None)
+    assert res.ok is False
+    assert res.error_code == "window_handoff_or_unavailable"
+    assert session.owned_pid is None
+
+    # Even eval force-cleanup must leave pre-existing user PID untouched
+    rep = session.cleanup(allow_force_kill_unsaved=True)
+    assert rep.closed is False
+    assert backend.is_process_alive(2222, 1700000002.0)
+    assert not backend.terminated_pids
+
+
+@pytest.mark.parametrize(
+    "tabs,restored_text",
+    [
+        (2, ""),  # Win11 multiple restored tabs
+        (1, "NHAP_CU_CHUA_LUU_BI_MAT_999"),  # Win11 restored unsaved text on blank open
+    ],
+)
+def test_win11_session_restore_detaches_without_leaking_text_or_killing_window(
+    tmp_path: Path,
+    tabs: int,
+    restored_text: str,
+):
+    backend = FakeNotepadBackend()
+    backend.simulated_tab_count = tabs
+    backend.simulated_restored_text = restored_text
+    session = NotepadSession(backend=backend)
+
+    res = open_notepad(session, tmp_path, path=None)
+    assert res.ok is False
+    assert res.error_code == "restored_session_detected"
+    assert session.owned_pid is None
+
+    # Privacy guarantee: restored personal note text must NEVER appear in ToolResult
+    if restored_text:
+        assert restored_text not in res.message
+        assert restored_text not in str(res.data)
+
+    # Safety guarantee: detached restored window must NEVER be killed in either CLI or eval cleanup!
+    spawned_pid = 4100
+    assert spawned_pid in backend.processes
+    rep_cli = session.cleanup(allow_force_kill_unsaved=False)
+    rep_eval = session.cleanup(allow_force_kill_unsaved=True)
+    assert rep_cli.closed is False
+    assert rep_eval.closed is False
+    assert spawned_pid in backend.processes
+    assert not backend.terminated_pids
+
+
+def test_notepad_save_as_overwrite_approval_enforcement(tmp_path: Path):
+    existing = tmp_path / "da_co.txt"
+    existing.write_text("BẢN GỐC CẦN BẢO VỆ", encoding="utf-8")
+
+    backend = FakeNotepadBackend()
+    session = NotepadSession(backend=backend)
+    assert open_notepad(session, tmp_path, path=None).ok is True
+    assert notepad_type(session, "Nội dung mới muốn ghi đè").ok is True
+
+    # Without approval -> cancels overwrite, returns overwrite_not_approved, keeps dirty=True & original file intact
+    r_denied = notepad_save_as(session, tmp_path, "da_co.txt", overwrite_approved=False)
+    assert r_denied.ok is False
+    assert r_denied.error_code == "overwrite_not_approved"
+    assert existing.read_text(encoding="utf-8") == "BẢN GỐC CẦN BẢO VỆ"
+    assert session.dirty is True
+
+    # With Python-verified approval -> overwrites and clears dirty=False
+    r_ok = notepad_save_as(session, tmp_path, "da_co.txt", overwrite_approved=True)
+    assert r_ok.ok is True
+    assert existing.read_text(encoding="utf-8") == "Nội dung mới muốn ghi đè"
+    assert session.dirty is False
+
+
+def test_notepad_save_as_unexpected_dialog_and_timeout_never_retry(tmp_path: Path):
+    backend = FakeNotepadBackend()
+    session = NotepadSession(backend=backend)
+    assert open_notepad(session, tmp_path, path=None).ok is True
+    assert notepad_type(session, "Thử lỗi hộp thoại").ok is True
+
+    backend.save_as_behavior = "unexpected_dialog"
+    r_dlg = notepad_save_as(session, tmp_path, "a.txt", overwrite_approved=False)
+    assert r_dlg.ok is False
+    assert r_dlg.error_code == "unexpected_dialog"
+
+    backend.save_as_behavior = "timeout"
+    r_to = notepad_save_as(session, tmp_path, "a.txt", overwrite_approved=False)
+    assert r_to.ok is False
+    assert r_to.error_code == "timeout"
+
+
+def test_notepad_close_catches_external_user_edit_in_window_even_when_dirty_flag_was_false(tmp_path: Path):
+    (tmp_path / "note.txt").write_text("Ban đầu", encoding="utf-8")
+    backend = FakeNotepadBackend()
+    session = NotepadSession(backend=backend)
+    r_open = open_notepad(session, tmp_path, path="note.txt")
+    assert r_open.ok is True
+    assert session.dirty is False
+
+    # Simulate user typing directly into the open Notepad window between CLI turns
+    pid = session.owned_pid
+    hwnd = session.owned_hwnd
+    assert pid is not None and hwnd is not None
+    backend.buffers[(pid, hwnd)] = "Ban đầu - người dùng gõ thêm chưa lưu"
+
+    r_close = notepad_close(session)
+    assert r_close.ok is False
+    assert r_close.error_code == "unsaved_changes"
+    assert pid in backend.processes
+
+
+def test_cleanup_option_2a_cli_preserves_unsaved_window_with_warning_while_eval_cleans_verified_owned_pid(
+    tmp_path: Path,
+):
+    # 1. CLI mode (allow_force_kill_unsaved=False) with unsaved text -> MUST NOT kill/close!
+    b_cli = FakeNotepadBackend()
+    s_cli = NotepadSession(backend=b_cli)
+    open_notepad(s_cli, tmp_path, path=None)
+    notepad_type(s_cli, "Ghi chú chưa lưu ở CLI")
+    cli_pid = s_cli.owned_pid
+    assert cli_pid is not None
+
+    rep_cli: CleanupReport = s_cli.cleanup(allow_force_kill_unsaved=False)
+    assert rep_cli.closed is False
+    assert rep_cli.left_open is True
+    assert "chưa lưu" in rep_cli.warning_vi
+    assert cli_pid in b_cli.processes
+    assert not b_cli.terminated_pids
+
+    # 2. CLI mode with clean saved window -> closes cleanly on CLI exit
+    b_cli_clean = FakeNotepadBackend()
+    s_cli_clean = NotepadSession(backend=b_cli_clean)
+    open_notepad(s_cli_clean, tmp_path, path=None)
+    notepad_type(s_cli_clean, "Đã lưu sạch")
+    notepad_save_as(s_cli_clean, tmp_path, "sach.txt", overwrite_approved=False)
+    clean_pid = s_cli_clean.owned_pid
+    assert clean_pid is not None
+
+    rep_cli_clean = s_cli_clean.cleanup(allow_force_kill_unsaved=False)
+    assert rep_cli_clean.closed is True
+    assert rep_cli_clean.left_open is False
+    assert clean_pid not in b_cli_clean.processes
+
+    # 3. Eval mode (allow_force_kill_unsaved=True) -> terminates verified owned PID even if dirty
+    b_eval = FakeNotepadBackend()
+    b_eval.add_preexisting_user_notepad(pid=3333, ctime=1700000003.0, hwnd=50003)
+    s_eval = NotepadSession(backend=b_eval)
+    open_notepad(s_eval, tmp_path, path=None)
+    notepad_type(s_eval, "Bản nháp eval chưa lưu")
+    eval_pid = s_eval.owned_pid
+    assert eval_pid is not None
+
+    rep_eval = s_eval.cleanup(allow_force_kill_unsaved=True)
+    assert rep_eval.closed is True
+    assert eval_pid not in b_eval.processes
+    # Pre-existing user Notepad still untouched!
+    assert 3333 in b_eval.processes
+
+
+def test_pid_reuse_or_hwnd_mismatch_marks_ownership_unsure_and_never_kills_in_any_mode(tmp_path: Path):
+    backend = FakeNotepadBackend()
+    session = NotepadSession(backend=backend)
+    open_notepad(session, tmp_path, path=None)
+    pid = session.owned_pid
+    assert pid is not None
+
+    # Simulate OS recycling the same PID with a different create_time
+    backend.processes[pid] = 1799999999.999
+
+    r_type = notepad_type(session, "Không được gõ vào PID tái sử dụng")
+    assert r_type.ok is False
+    assert r_type.error_code == "ownership_unsure"
+
+    # Even in eval mode (allow_force_kill_unsaved=True), unsure ownership MUST NOT kill the PID!
+    rep = session.cleanup(allow_force_kill_unsaved=True)
+    assert rep.closed is False
+    assert rep.left_open is True
+    assert "không chắc chắn" in rep.warning_vi or "create_time" in rep.warning_vi
+    assert pid in backend.processes
+    assert not backend.terminated_pids

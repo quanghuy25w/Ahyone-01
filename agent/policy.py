@@ -106,6 +106,22 @@ def decide(
         canonical_paths[field_name] = resolved
         canonical_rel_args[field_name] = _rel_posix(resolved, ws_root)
 
+    for field_name in getattr(spec, "optional_path_fields", ()):
+        raw_val = args.get(field_name)
+        if raw_val is None:
+            canonical_rel_args[field_name] = None
+            continue
+        try:
+            resolved = resolve_workspace_path(raw_val, ws_root)
+        except PathPolicyError as exc:
+            return PolicyDecision(
+                action=DecisionAction.DENY,
+                effective_risk=3,
+                reason=f"path_denied:{exc.reason}",
+            )
+        canonical_paths[field_name] = resolved
+        canonical_rel_args[field_name] = _rel_posix(resolved, ws_root)
+
     # D-04: move_file strictly rejects existing destination in all configurations
     if spec.name == "move_file":
         dst = canonical_paths["destination"]

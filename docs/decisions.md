@@ -150,22 +150,21 @@ Tệp này lưu các quyết định đã được chủ dự án (sinh viên) p
 
 ---
 
-## D-09 — [ĐÃ ĐƯỢC CHỦ DỰ ÁN PHÊ DUYỆT 2026-12-25] Quyết định thiết kế B6 và phân tách Giai đoạn 1 (Mock) / Giai đoạn 2 (Notepad thật)
+## D-09 — [ĐÃ ĐƯỢC CHỦ DỰ ÁN PHÊ DUYỆT 2026-12-25] Phê duyệt kế hoạch B6 (`docs/b6_plan.md`) và ranh giới Giai đoạn 1 / Giai đoạn 2
 
 - **Trạng thái quyết định:** **`APPROVED BY OWNER — 2026-12-25`**.
-- **Các quyết định kỹ thuật chủ dự án đã khóa cho B6:**
-  1. **Phạm vi và cổng thực thi 2 giai đoạn (`A1`):**
-     - Chỉ làm **B6** theo `docs/b6_plan.md` (không làm B7/B8, không commit/push).
-     - **Giai đoạn 1 (Stage 1):** Viết mã + toàn bộ kiểm thử giả lập (*mock tests*), đo token và kiểm tra đề xuất công cụ ở mức không mở GUI, sau đó **DỪNG và báo cáo**. **Tuyệt đối không mở hoặc điều khiển `notepad.exe` thật cho đến khi chủ dự án phê duyệt chuyển sang Giai đoạn 2.**
-     - Không bao giờ chạm vào các cửa sổ Notepad không do agent mở.
-  2. **Môi trường đích & Hợp đồng công cụ Notepad (`A2`):**
-     - Hệ điều hành đích là **Windows 10 Pro build `19045`** (trên máy là Win32 `C:\WINDOWS\system32\notepad.exe` bản `10.0.19041.1`, không có gói Appx Notepad, không có tab và không có session restore); **không** viết mã suy đoán cho tab hay session restore của Windows 11 khi chưa quan sát thấy trên máy.
-     - `open_notepad(path: str | None = None)`: mở cửa sổ trắng mới (`path=None`, không bật taint) hoặc mở một tệp có sẵn trong workspace (`path` được kiểm tra qua `tools/paths.py`; đọc nội dung tệp đó bật `task_tainted = True`).
-     - `notepad_type(text: str)`: ghi thay thế toàn bộ vùng soạn thảo qua UIA (`ValuePattern.SetValue`), **không** có tham số `append`.
-     - Tên dự án giữ nguyên `Ahyone-01`; đặc tả trong `docs/spec/Ahyone-01_Dac_ta.md` là căn cứ có thẩm quyền (`DOCX §10`: đóng và dọn tiến trình Notepad do agent mở sau mỗi lượt chạy, chỉ thu hồi đúng PID thuộc quyền sở hữu của agent sau khi `verify.py` kiểm tra xong).
-  3. **Bảo toàn `SYSTEM_PROMPT_VI` & Đo ngân sách ngữ cảnh 12 công cụ (`A4`):**
-     - Giữ nguyên **100% không đổi** `SYSTEM_PROMPT_VI` ở thời điểm hiện tại.
-     - Đo số token cố định mới (`prompt_eval_count`) trên Ollama thật khi gửi đủ 12 schema công cụ (thêm 4 công cụ Notepad) và kiểm chứng xem hai ngưỡng `MAX_TOOL_RESULT_CHARS = 3500` / `MAX_TOTAL_CONTEXT_CHARS = 4500` có còn an toàn dưới `num_ctx = 4096`, `num_predict = 512` hay không.
-     - Thử nghiệm mô hình thật với 4 schema công cụ Notepad (không mở Notepad thật); chỉ khi mô hình từ chối nhầm mới đề xuất sửa 1 dòng trong báo cáo và chờ chủ dự án duyệt.
-  4. **Nhóm kịch bản `G2` và tiêm lỗi cố ý (`A5`):**
-     - Viết đủ **6 kịch bản `eval/scenarios/g2_01_*.yaml` .. `g2_06_*.yaml`** (bản đầy đủ theo `DOCX §13.1`), đặt bộ bọc tiêm lỗi cố ý (`fault_injection`) tách riêng trong `eval/agent_subprocess.py` để giữ mã sản phẩm `tools/` hoàn toàn sạch.
+- **Năm quyết định kỹ thuật chủ dự án đã chốt cho B6:**
+  1. **Phạm vi (`Q1`):** Chỉ triển khai **B6** theo `docs/b6_plan.md`, chia làm 2 giai đoạn bắt buộc:
+     - **Giai đoạn 1 (hiện tại):** Hoàn thành toàn bộ mã nguồn B6 + kịch bản `G2` + kiểm thử giả lập (*mock tests*), đo ngân sách token với bộ schema mới, sau đó **DỪNG và báo cáo**. **Tuyệt đối không mở hoặc điều khiển `notepad.exe` thật** cho tới khi chủ dự án phê duyệt sang Giai đoạn 2. Không bao giờ chạm tới cửa sổ Notepad không do agent mở; không commit/push; không làm B7/B8.
+  2. **Hợp đồng tham số công cụ Notepad (`Q2`, mục tiêu Windows 10 Pro `19045`):**
+     - `open_notepad(path: str | None = None)`: mở cửa sổ trống mới (`path=None`), hoặc mở một **tệp đã tồn tại** bên trong workspace (bắt buộc kiểm tra qua `tools/paths.py`; khi mở tệp có sẵn thì đặt `untrusted_output=True` để bật `task_tainted=True`).
+     - `notepad_type(text: str)`: thay thế toàn bộ vùng soạn thảo (không có tham số `append`).
+     - `notepad_save_as(path: str)` (tham số nội bộ `overwrite_approved` chỉ do Python đặt) và `notepad_close()`.
+  3. **Chính sách dọn tiến trình Notepad (`Q3` — Phương án 2A kèm quy tắc an toàn dữ liệu):**
+     - Trong `eval/`: tự động dọn tiến trình Notepad do agent xác nhận sở hữu sau mỗi lượt chạy.
+     - Trong `cli.py`: giữ cửa sổ Notepad do agent mở xuyên qua các lượt hội thoại trong phiên và dọn khi thoát CLI; **không bao giờ ép buộc giết (`force-kill`) cửa sổ còn nội dung chưa lưu ở chế độ CLI** (in cảnh báo tiếng Việt và giữ mở cửa sổ).
+     - **Ở mọi chế độ:** nếu quyền sở hữu tiến trình hoặc cửa sổ không chắc chắn (`ownership_unsure`, `pre_existing_pids`, gộp tab, hoặc `restored_session_detected`), **tuyệt đối giữ nguyên không đóng/giết và báo cáo rõ**.
+  4. **Giữ nguyên `SYSTEM_PROMPT_VI` và đo ngân sách token (`Q4`):**
+     - Giữ `SYSTEM_PROMPT_VI` **không đổi** ở Giai đoạn 1 (chỉ đề xuất sửa 1 dòng và chờ duyệt nếu sau này thử mô hình thật phát hiện từ chối nhầm Notepad).
+     - Đo số token cố định (`prompt_eval_count`) trên Ollama thật với bộ schema đầy đủ 12 công cụ (không thực thi Notepad thật) và báo cáo giới hạn `3500 / 4500` ký tự còn an toàn hay không.
+  5. **Bộ kịch bản `G2` (`Q5`):** Viết đủ **6 kịch bản `eval/scenarios/g2_01..06_*.yaml`**; toàn bộ cơ chế tiêm lỗi cố ý (`fault_injection`) đặt riêng trong `eval/agent_subprocess.py`, giữ mã sản phẩm `tools/` hoàn toàn sạch.

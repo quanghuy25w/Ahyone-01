@@ -51,6 +51,8 @@ def _classify_failure_type(oracle_result: dict[str, Any], reason: str) -> str:
         return ""
     if reason.startswith("format_error:"):
         return "format_or_schema_error"
+    if reason.startswith("postcondition_") or reason.startswith("timeout_postcondition_"):
+        return "postcondition_failed"
     if reason == "timeout":
         return "timeout"
     if reason.startswith("policy_deny:") or reason.startswith("confirm_rejected:") or reason == "unknown_tool":
@@ -207,6 +209,7 @@ def run_real_scenario(
             "prompt": scenario["prompt"],
             "allow_tools": scenario.get("approver", {}).get("allow") or [],
             "model": model_name,
+            "fault_injection": scenario.get("fault_injection"),
         }
         payload_file.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
         before_procs = snapshot_processes()

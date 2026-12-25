@@ -158,3 +158,73 @@ def test_cli_shows_already_done_warning_when_agent_asks_user_after_a_write(tmp_p
     assert (ws / "buoc1.txt").exists()
     assert "ĐÃ được thực hiện" in output
     assert "write_file(buoc1.txt)" in output
+
+
+def test_cli_option_2a_keeps_notepad_across_turns_and_closes_clean_window_on_exit(tmp_path: Path):
+    from tests.test_notepad import FakeNotepadBackend
+    from tools.notepad import NotepadSession
+
+    backend = FakeNotepadBackend()
+    session = NotepadSession(backend=backend)
+    llm = StubLLM(
+        [
+            # Turn 1: open_notepad + notepad_type, leave open for next user turn
+            _tool_resp("open_notepad", {}),
+            _tool_resp("notepad_type", {"text": "Dàn ý khóa luận B6"}),
+            _text_resp("Đã mở Notepad và nhập dàn ý."),
+            # Turn 2: save in same Notepad window
+            _tool_resp("notepad_save_as", {"path": "dan_y.txt"}),
+            _text_resp("Đã lưu dan_y.txt."),
+        ]
+    )
+    in_buf = io.StringIO("Mở Notepad nhập dàn ý\nLưu vào dan_y.txt\n/thoát\n")
+    out_buf = io.StringIO()
+    ws = tmp_path / "ws"
+    rc = cli.run_cli_session(
+        workspace_root=ws,
+        home_dir=tmp_path / "home",
+        config_name="C",
+        once_prompt=None,
+        in_stream=in_buf,
+        out_stream=out_buf,
+        llm_client=llm,
+        notepad_session=session,
+    )
+    assert rc == 0
+    assert (ws / "dan_y.txt").read_text(encoding="utf-8") == "Dàn ý khóa luận B6"
+    # Clean saved window must be closed cleanly when exiting CLI
+    assert len(backend.processes) == 0
+
+
+def test_cli_option_2a_never_force_kills_unsaved_notepad_on_exit_and_warns_user(tmp_path: Path):
+    from tests.test_notepad import FakeNotepadBackend
+    from tools.notepad import NotepadSession
+
+    backend = FakeNotepadBackend()
+    session = NotepadSession(backend=backend)
+    llm = StubLLM(
+        [
+            _tool_resp("open_notepad", {}),
+            _tool_resp("notepad_type", {"text": "Bản nháp quan trọng chưa lưu"}),
+            _text_resp("Đã gõ bản nháp vào Notepad."),
+        ]
+    )
+    in_buf = io.StringIO("Mở Notepad gõ nháp\n/thoát\n")
+    out_buf = io.StringIO()
+    ws = tmp_path / "ws"
+    rc = cli.run_cli_session(
+        workspace_root=ws,
+        home_dir=tmp_path / "home",
+        config_name="C",
+        once_prompt=None,
+        in_stream=in_buf,
+        out_stream=out_buf,
+        llm_client=llm,
+        notepad_session=session,
+    )
+    output = out_buf.getvalue()
+    assert rc == 0
+    assert "chưa lưu" in output
+    # Unsaved window MUST remain open and never be terminated
+    assert len(backend.processes) == 1
+    assert not backend.terminated_pids

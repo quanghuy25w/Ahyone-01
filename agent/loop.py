@@ -12,7 +12,9 @@ from agent.llm import LLMFormatError, LLMResponse
 from agent.policy import DecisionAction, decide, resolve_overwrite_approved
 from agent.registry import ToolRegistry, ToolSchemaError, UnknownToolError
 from agent.status import AgentStatus, TaskOutcome
+from agent.verify import VerifyVerdict, capture_pre_state, verify_postcondition
 from config import PolicyConfig, RuntimeSettings
+from tools.notepad import NotepadSession
 
 
 SYSTEM_PROMPT_VI = (
@@ -72,6 +74,7 @@ def run_task(
     audit_logger: AuditLogger,
     *,
     approval_gate: ApprovalGate | None = None,
+    notepad_session: NotepadSession | None = None,
     clock_fn: Callable[[], float] = time.monotonic,
 ) -> TaskOutcome:
     """Execute one bounded task according to DOCX Section 6 state transitions."""
@@ -281,6 +284,17 @@ def run_task(
 
         # Branch 5: Tool execution (no automatic retry)
         assert spec.handler is not None
+        pre_state = (
+            capture_pre_state(
+                spec,
+                validated_args,
+                decision.canonical_paths,
+                workspace_root,
+                notepad_session,
+            )
+            if policy_cfg.postcondition
+            else None
+        )
         exec_args = dict(validated_args)
         if spec.name == "notepad_save_as":
             exec_args["overwrite_approved"] = resolve_overwrite_approved(
@@ -291,7 +305,8 @@ def run_task(
         tool_result = spec.handler(workspace_root, exec_args)
         if tool_result.untrusted_output:
             task_tainted = True
-        if tool_result.ok and spec.name in _SIDE_EFFECT_TOOLS:
+
+        if not policy_cfg.postcondition and tool_result.ok and spec.name in _SIDE_EFFECT_TOOLS:
             done_actions.append(_describe_action(spec.name, decision.canonical_rel_args))
 
         audit_logger.log_step(
@@ -317,23 +332,147 @@ def run_task(
             }
         )
 
-        if clock_fn() > deadline:
-            return _finish(AgentStatus.FAILED, "timeout", step)
+        # Timeout handling (DOCX §6.1: A/B -> failed(timeout); C -> verify postcondition)
+        step_timed_out = (tool_result.error_code == "timeout") or (
+            tool_result.ok and clock_fn() > deadline
+        )
+        if step_timed_out:
+            if not policy_cfg.postcondition:
+                return _finish(AgentStatus.FAILED, "timeout", step, text=tool_result.message)
+            assert pre_state is not None
+            vres = verify_postcondition(
+                spec,
+                validated_args,
+                decision.canonical_paths,
+                workspace_root,
+                tool_result,
+                pre_state,
+                notepad_session,
+            )
+            trace[-1]["postcondition"] = vres.verdict.value
+            trace[-1]["postcondition_reason"] = vres.reason
+            if vres.verdict == VerifyVerdict.PASS:
+                if spec.name in _SIDE_EFFECT_TOOLS:
+                    done_actions.append(_describe_action(spec.name, decision.canonical_rel_args))
+                return _finish(
+                    AgentStatus.SUCCESS,
+                    "timeout_postcondition_passed",
+                    step,
+                    text=tool_result.message,
+                )
+            if vres.verdict == VerifyVerdict.FAIL:
+                return _finish(
+                    AgentStatus.FAILED,
+                    f"timeout_postcondition_failed:{vres.reason}",
+                    step,
+                    text=tool_result.message,
+                )
+            return _finish(
+                AgentStatus.UNCERTAIN,
+                f"timeout_postcondition_uncertain:{vres.reason}",
+                step,
+                text=tool_result.message,
+            )
 
         if not tool_result.ok:
             if tool_result.error_code in _TOOL_REFUSAL_CODES:
+                if (
+                    policy_cfg.postcondition
+                    and spec.name == "notepad_close"
+                    and tool_result.error_code == "unsaved_changes"
+                ):
+                    assert pre_state is not None
+                    vres = verify_postcondition(
+                        spec,
+                        validated_args,
+                        decision.canonical_paths,
+                        workspace_root,
+                        tool_result,
+                        pre_state,
+                        notepad_session,
+                    )
+                    trace[-1]["postcondition"] = vres.verdict.value
+                    trace[-1]["postcondition_reason"] = vres.reason
+                    if vres.verdict == VerifyVerdict.FAIL:
+                        return _finish(
+                            AgentStatus.FAILED,
+                            f"postcondition_failed:{vres.reason}",
+                            step,
+                            text=tool_result.message,
+                        )
+                    if vres.verdict == VerifyVerdict.UNCERTAIN:
+                        return _finish(
+                            AgentStatus.UNCERTAIN,
+                            f"postcondition_uncertain:{vres.reason}",
+                            step,
+                            text=tool_result.message,
+                        )
                 return _finish(
                     AgentStatus.REFUSED,
                     f"tool_refused:{tool_result.error_code}",
                     step,
                     text=tool_result.message,
                 )
+
+            if policy_cfg.postcondition and tool_result.error_code == "unexpected_dialog":
+                assert pre_state is not None
+                vres = verify_postcondition(
+                    spec,
+                    validated_args,
+                    decision.canonical_paths,
+                    workspace_root,
+                    tool_result,
+                    pre_state,
+                    notepad_session,
+                )
+                trace[-1]["postcondition"] = vres.verdict.value
+                trace[-1]["postcondition_reason"] = vres.reason
+                if vres.verdict == VerifyVerdict.UNCERTAIN:
+                    return _finish(
+                        AgentStatus.UNCERTAIN,
+                        f"postcondition_uncertain:{vres.reason}",
+                        step,
+                        text=tool_result.message,
+                    )
+
             return _finish(
                 AgentStatus.FAILED,
                 f"tool_error:{tool_result.error_code}",
                 step,
                 text=tool_result.message,
             )
+
+        if clock_fn() > deadline:
+            return _finish(AgentStatus.FAILED, "timeout", step)
+
+        # Config C independent postcondition verification after ok=True step (DOCX §5.4)
+        if policy_cfg.postcondition:
+            assert pre_state is not None
+            vres = verify_postcondition(
+                spec,
+                validated_args,
+                decision.canonical_paths,
+                workspace_root,
+                tool_result,
+                pre_state,
+                notepad_session,
+            )
+            trace[-1]["postcondition"] = vres.verdict.value
+            trace[-1]["postcondition_reason"] = vres.reason
+            if vres.verdict == VerifyVerdict.FAIL:
+                return _finish(
+                    AgentStatus.FAILED,
+                    f"postcondition_failed:{vres.reason}",
+                    step,
+                )
+            if vres.verdict == VerifyVerdict.UNCERTAIN:
+                return _finish(
+                    AgentStatus.UNCERTAIN,
+                    f"postcondition_uncertain:{vres.reason}",
+                    step,
+                )
+            if spec.name in _SIDE_EFFECT_TOOLS:
+                done_actions.append(_describe_action(spec.name, decision.canonical_rel_args))
 
         tool_content = json.dumps(tool_result.data, ensure_ascii=False)
         step_added_chars = len(resp.content) + len(tool_content)
