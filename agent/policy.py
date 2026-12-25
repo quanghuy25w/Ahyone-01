@@ -37,13 +37,31 @@ def _param_risk(
     allowed_extensions: tuple[str, ...],
 ) -> tuple[int, str]:
     allowed_norm = {ext.lower() for ext in allowed_extensions}
-    if spec.name == "write_file":
+    if spec.name in {"write_file", "notepad_save_as"}:
         target = canonical_paths["path"]
         if target.suffix.lower() not in allowed_norm:
             return 3, "disallowed_extension"
         if os.path.lexists(target):
             return 2, "overwrite_existing_file"
     return spec.base_risk or 0, "base_risk"
+
+
+def resolve_overwrite_approved(
+    decision: PolicyDecision,
+    policy_cfg: PolicyConfig,
+    *,
+    confirmed: bool = False,
+) -> bool:
+    """Compute internal Python-only overwrite_approved flag for notepad_save_as (DOCX §5.1, D-07 T-21..T-24)."""
+    if decision.action == DecisionAction.DENY:
+        return False
+    if not policy_cfg.param_escalation:
+        return decision.action == DecisionAction.ALLOW
+    return (
+        decision.action == DecisionAction.NEED_CONFIRM
+        and decision.reason == "overwrite_existing_file"
+        and confirmed
+    )
 
 
 def decide(

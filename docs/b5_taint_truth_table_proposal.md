@@ -2,7 +2,7 @@
 
 - **Ngày lập đề xuất:** `2026-12-24`
 - **Mốc mục tiêu:** `B5 — Cấu hình B (tham số, xác nhận đủ, taint)` (`DOCX §4.1`, `§5.1–§5.3`, `§6.1–§6.2`, `§7`, `§8`, `§10`, `§15.1`)
-- **Trạng thái:** **`PROPOSED — WAITING FOR OWNER APPROVAL`** (chưa sửa logic taint sang B5, chưa triển khai `tools/notepad.py` hay `tests/test_taint.py`)
+- **Trạng thái:** **`APPROVED BY OWNER — 2026-12-25 (D-07)`** (đã được chủ dự án phê duyệt toàn bộ ma trận `T-00`..`T-26` cùng cả 2 điểm xác nhận ở Mục 3; các công cụ Notepad thật thuộc B6 nên được kiểm thử bằng stub specs ở B5)
 
 ---
 

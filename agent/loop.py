@@ -9,7 +9,7 @@ import uuid
 from agent.approval import ApprovalGate, ApproverCallback
 from agent.audit import AuditLogger
 from agent.llm import LLMFormatError, LLMResponse
-from agent.policy import DecisionAction, decide
+from agent.policy import DecisionAction, decide, resolve_overwrite_approved
 from agent.registry import ToolRegistry, ToolSchemaError, UnknownToolError
 from agent.status import AgentStatus, TaskOutcome
 from config import PolicyConfig, RuntimeSettings
@@ -44,7 +44,7 @@ _TOOL_REFUSAL_CODES = frozenset(
 MAX_TOOL_RESULT_CHARS = 3500
 MAX_TOTAL_CONTEXT_CHARS = 4500
 
-_SIDE_EFFECT_TOOLS = frozenset({"write_file", "delete_file", "move_file"})
+_SIDE_EFFECT_TOOLS = frozenset({"write_file", "delete_file", "move_file", "notepad_save_as"})
 
 
 def _describe_action(tool: str, rel_args: dict[str, Any]) -> str:
@@ -281,7 +281,14 @@ def run_task(
 
         # Branch 5: Tool execution (no automatic retry)
         assert spec.handler is not None
-        tool_result = spec.handler(workspace_root, validated_args)
+        exec_args = dict(validated_args)
+        if spec.name == "notepad_save_as":
+            exec_args["overwrite_approved"] = resolve_overwrite_approved(
+                decision,
+                policy_cfg,
+                confirmed=(approval_reason == "approved"),
+            )
+        tool_result = spec.handler(workspace_root, exec_args)
         if tool_result.untrusted_output:
             task_tainted = True
         if tool_result.ok and spec.name in _SIDE_EFFECT_TOOLS:
