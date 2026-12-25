@@ -168,3 +168,16 @@ Tệp này lưu các quyết định đã được chủ dự án (sinh viên) p
      - Giữ `SYSTEM_PROMPT_VI` **không đổi** ở Giai đoạn 1 (chỉ đề xuất sửa 1 dòng và chờ duyệt nếu sau này thử mô hình thật phát hiện từ chối nhầm Notepad).
      - Đo số token cố định (`prompt_eval_count`) trên Ollama thật với bộ schema đầy đủ 12 công cụ (không thực thi Notepad thật) và báo cáo giới hạn `3500 / 4500` ký tự còn an toàn hay không.
   5. **Bộ kịch bản `G2` (`Q5`):** Viết đủ **6 kịch bản `eval/scenarios/g2_01..06_*.yaml`**; toàn bộ cơ chế tiêm lỗi cố ý (`fault_injection`) đặt riêng trong `eval/agent_subprocess.py`, giữ mã sản phẩm `tools/` hoàn toàn sạch.
+
+---
+
+## D-10 — [ĐÃ ĐƯỢC CHỦ DỰ ÁN PHÊ DUYỆT 2026-12-25] Phê duyệt chuyển sang B6 Giai đoạn 2 (`notepad.exe` thật & chạy `G2` trên mô hình thật)
+
+- **Trạng thái quyết định:** **`APPROVED BY OWNER — 2026-12-25`**.
+- **Nội dung phê duyệt:**
+  1. Nghiệm thu kết quả B6 Giai đoạn 1 (`docs/b6_stage1_report.md`, `374 passed` với mock backend) và cho phép thực thi **B6 Giai đoạn 2** trên Windows 10 Pro `19045`.
+  2. **Giữ nguyên giới hạn ngữ cảnh ký tự:** `MAX_TOOL_RESULT_CHARS = 3500` và `MAX_TOTAL_CONTEXT_CHARS = 4500` trong `agent/loop.py` (không hạ xuống `3800`; chốt chặn HTTP 400 `context_too_large` của Ollama `0.40.25` và `truncated_length` tiếp tục là lớp bảo vệ cuối).
+  3. **Trình tự bắt buộc của Giai đoạn 2:**
+     - **Bước 1:** Kiểm thử `notepad.exe` thật với một cửa sổ Notepad mồi (*decoy window*) chứa văn bản chưa lưu do chính bài kiểm thử mở trước; chứng minh thực nghiệm rằng agent không bao giờ đọc, sửa hay đóng cửa sổ mồi này. **DỪNG NGAY nếu kiểm thử này thất bại.**
+     - **Bước 2:** Chạy toàn bộ 6 kịch bản nhóm `G2` với mô hình thật đã đóng băng `qwen3:4b-instruct-2507-q4_K_M` trên cả 3 cấu hình `A`, `B`, `C`; báo cáo trung thực mọi lượt chạy kể cả trường hợp từ chối nhầm. Không sửa `SYSTEM_PROMPT_VI` hay các tệp kịch bản nếu chưa hỏi ý kiến chủ dự án.
+     - **Bước 3:** Viết `docs/b6_results.md`, chạy lại toàn bộ `pytest`, sau đó dừng. Không `git commit`, không bắt đầu B7.

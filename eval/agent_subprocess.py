@@ -192,6 +192,7 @@ def main(argv: list[str] | None = None) -> int:
     out_data = {
         "agent_status": outcome.status.value,
         "reason": outcome.reason,
+        "assistant_text": outcome.assistant_text,
         "steps": outcome.steps,
         "confirm_requested": outcome.confirm_requested,
         "requested_confirm_tools": approver.requested_tools,

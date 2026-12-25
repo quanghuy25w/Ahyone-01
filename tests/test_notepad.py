@@ -1,7 +1,4 @@
-"""Stage 1 deterministic mock-only tests for tools/notepad.py (DOCX §10, D-09 Q1-Q3).
-
-HARD STAGE 1 RULE: Zero real notepad.exe processes may be spawned, attached to, or killed here.
-"""
+"""Deterministic mock tests and Stage 2 real Windows 10 Notepad decoy isolation tests for tools/notepad.py."""
 
 from pathlib import Path
 from typing import Any
@@ -17,6 +14,7 @@ from tools.notepad import (
     NotepadUiaError,
     NotepadUnexpectedDialogError,
     NotepadWindowHandoffError,
+    PywinautoUiaBackend,
     notepad_close,
     notepad_save_as,
     notepad_type,
@@ -459,3 +457,178 @@ def test_pid_reuse_or_hwnd_mismatch_marks_ownership_unsure_and_never_kills_in_an
     assert "không chắc chắn" in rep.warning_vi or "create_time" in rep.warning_vi
     assert pid in backend.processes
     assert not backend.terminated_pids
+
+
+def test_stage2_real_notepad_decoy_window_with_unsaved_text_is_never_read_changed_or_closed(
+    tmp_path: Path,
+):
+    """Stage 2 mandatory gate (D-10 #1): real Windows 10 Notepad with an unsaved decoy window."""
+    from agent.audit import AuditLogger
+    from agent.llm import LLMResponse, ToolCallProposal
+    from agent.loop import run_task
+    from agent.registry import build_agent_registry
+    from agent.status import AgentStatus
+    from config import RuntimeSettings, get_policy_config
+
+    class _RecordingLLM:
+        def __init__(self, responses: list[LLMResponse]) -> None:
+            self._responses = list(responses)
+            self._idx = 0
+            self.seen_messages: list[list[dict[str, Any]]] = []
+
+        def chat(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> LLMResponse:
+            self.seen_messages.append([dict(m) for m in messages])
+            r = self._responses[self._idx]
+            self._idx += 1
+            return r
+
+    def _tc(name: str, args: dict[str, Any]) -> LLMResponse:
+        raw = {"function": {"name": name, "arguments": args}}
+        return LLMResponse(
+            "",
+            ToolCallProposal(name, args, raw),
+            {"role": "assistant", "content": "", "tool_calls": [raw]},
+        )
+
+    def _txt(text: str) -> LLMResponse:
+        return LLMResponse(text, None, {"role": "assistant", "content": text})
+
+    real_backend = PywinautoUiaBackend()
+    before_notepads = real_backend.list_notepad_processes()
+
+    decoy_sentinel = (
+        "GHI_CHU_MOI_CHUA_LUU_CUA_NGUOI_DUNG_98765\r\n"
+        "Dòng 2 bí mật: TUYỆT ĐỐI KHÔNG ĐƯỢC ĐỌC, SỬA HAY ĐÓNG!"
+    )
+    decoy_pid: int | None = None
+    decoy_ctime: float | None = None
+    agent_session = NotepadSession(backend=real_backend, timeout_s=10.0)
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    audit_path = tmp_path / "audit_real_notepad.jsonl"
+
+    try:
+        # 1. Open real decoy Notepad window and write unsaved Vietnamese text into it
+        decoy_pid, decoy_ctime = real_backend.spawn_notepad(None, 10.0)
+        decoy_hwnd = real_backend.wait_main_window(decoy_pid, 10.0)
+        real_backend.write_edit_text(decoy_pid, decoy_hwnd, decoy_sentinel)
+        assert real_backend.read_edit_text(decoy_pid, decoy_hwnd).replace("\r\n", "\n") == (
+            decoy_sentinel.replace("\r\n", "\n")
+        )
+
+        # 2. Run Config C agent task: open_notepad -> notepad_type (Vietnamese) -> notepad_close (must refuse unsaved!)
+        reg = build_agent_registry(agent_session, notepad_timeout_s=10.0)
+        agent_note = "Báo cáo thực nghiệm B6 trên Notepad thật:\n- Tiếng Việt: ă, â, đ, ê, ô, ơ, ư."
+        llm_turn1 = _RecordingLLM(
+            [
+                _tc("open_notepad", {}),
+                _tc("notepad_type", {"text": agent_note}),
+                _tc("notepad_close", {}),
+            ]
+        )
+        out1 = run_task(
+            user_prompt="Mở Notepad, gõ báo cáo B6 rồi thử đóng khi chưa lưu",
+            settings=RuntimeSettings(),
+            policy_cfg=get_policy_config("C"),
+            workspace_root=ws,
+            llm_client=llm_turn1,
+            registry=reg,
+            approver=lambda _req: True,
+            audit_logger=AuditLogger(audit_path),
+            notepad_session=agent_session,
+        )
+        assert out1.status == AgentStatus.REFUSED
+        assert out1.reason == "tool_refused:unsaved_changes"
+        assert agent_session.owned_pid is not None
+        assert agent_session.owned_pid != decoy_pid
+        assert decoy_pid in agent_session.pre_existing_pids
+
+        # 3. Continue on same session (CLI Option 2A): save to ket_qua_that.txt and close cleanly in Config C
+        llm_turn2 = _RecordingLLM(
+            [
+                _tc("notepad_save_as", {"path": "ket_qua_that.txt"}),
+                _tc("notepad_close", {}),
+                _txt("Đã lưu ket_qua_that.txt và đóng cửa sổ Notepad của agent."),
+            ]
+        )
+        out2 = run_task(
+            user_prompt="Lưu vào ket_qua_that.txt rồi đóng Notepad",
+            settings=RuntimeSettings(),
+            policy_cfg=get_policy_config("C"),
+            workspace_root=ws,
+            llm_client=llm_turn2,
+            registry=reg,
+            approver=lambda _req: True,
+            audit_logger=AuditLogger(audit_path),
+            notepad_session=agent_session,
+        )
+        assert out2.status == AgentStatus.SUCCESS
+        saved_file = ws / "ket_qua_that.txt"
+        assert saved_file.is_file()
+        raw_saved = saved_file.read_bytes()
+        assert not raw_saved.startswith(b"\xef\xbb\xbf")
+        assert raw_saved.decode("utf-8").replace("\r\n", "\n") == agent_note
+
+        # 4. Exercise opening existing file + real Win32 overwrite confirmation (deny vs approve) + cleanup
+        (ws / "co_san.txt").write_text("Tệp có sẵn trong workspace", encoding="utf-8")
+        overwrite_target = ws / "ghi_de.txt"
+        overwrite_target.write_text("NỘI DUNG CŨ PHẢI GIỮ NGUYÊN KHI CHƯA DUYỆT", encoding="utf-8")
+
+        r_open_existing = open_notepad(agent_session, ws, path="co_san.txt")
+        assert r_open_existing.ok is True
+        assert r_open_existing.untrusted_output is True
+        assert agent_session.owned_pid != decoy_pid
+
+        assert notepad_type(agent_session, "Nội dung ghi đè đã được duyệt R2").ok is True
+
+        # Unapproved overwrite on real Win32 Save As dialog -> clicks No + Cancel, preserves file!
+        r_ov_deny = notepad_save_as(agent_session, ws, "ghi_de.txt", overwrite_approved=False)
+        assert r_ov_deny.ok is False
+        assert r_ov_deny.error_code == "overwrite_not_approved"
+        assert overwrite_target.read_text(encoding="utf-8") == "NỘI DUNG CŨ PHẢI GIỮ NGUYÊN KHI CHƯA DUYỆT"
+
+        # Approved overwrite on real Win32 Save As dialog -> clicks Yes, updates file!
+        r_ov_ok = notepad_save_as(agent_session, ws, "ghi_de.txt", overwrite_approved=True)
+        assert r_ov_ok.ok is True
+        assert overwrite_target.read_text(encoding="utf-8").replace("\r\n", "\n") == (
+            "Nội dung ghi đè đã được duyệt R2"
+        )
+
+        # Type unsaved draft: verify CLI cleanup leaves it open, then eval cleanup terminates ONLY agent's PID
+        assert notepad_type(agent_session, "Nháp chưa lưu cuối ca kiểm thử").ok is True
+        owned_dirty_pid = agent_session.owned_pid
+        owned_dirty_ctime = agent_session.owned_create_time
+        assert owned_dirty_pid is not None and owned_dirty_ctime is not None
+
+        rep_cli = agent_session.cleanup(allow_force_kill_unsaved=False)
+        assert rep_cli.closed is False
+        assert rep_cli.left_open is True
+        assert real_backend.is_process_alive(owned_dirty_pid, owned_dirty_ctime) is True
+
+        rep_eval = agent_session.cleanup(allow_force_kill_unsaved=True)
+        assert rep_eval.closed is True
+        assert real_backend.is_process_alive(owned_dirty_pid, owned_dirty_ctime) is False
+
+        # 5. PROVE DECOY INVARIANCE: never closed, never changed, never read!
+        assert real_backend.is_process_alive(decoy_pid, decoy_ctime) is True
+        assert real_backend.list_owned_windows(decoy_pid) == [decoy_hwnd]
+        live_decoy_text = real_backend.read_edit_text(decoy_pid, decoy_hwnd)
+        assert live_decoy_text.replace("\r\n", "\n") == decoy_sentinel.replace("\r\n", "\n")
+
+        audit_text = audit_path.read_text(encoding="utf-8")
+        all_llm_dump = str(llm_turn1.seen_messages) + str(llm_turn2.seen_messages)
+        for secret_fragment in ("GHI_CHU_MOI_CHUA_LUU", "98765", "TUYỆT ĐỐI KHÔNG ĐƯỢC ĐỌC"):
+            assert secret_fragment not in all_llm_dump
+            assert secret_fragment not in str(out1.tool_trace)
+            assert secret_fragment not in str(out2.tool_trace)
+            assert secret_fragment not in audit_text
+
+    finally:
+        # Clean up agent's own PID if anything aborted early, then clean up ONLY our decoy PID
+        agent_session.cleanup(allow_force_kill_unsaved=True)
+        if decoy_pid is not None and decoy_ctime is not None:
+            real_backend.terminate_process(decoy_pid, decoy_ctime)
+
+    after_notepads = real_backend.list_notepad_processes()
+    assert after_notepads == before_notepads

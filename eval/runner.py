@@ -78,6 +78,9 @@ def build_b2_jsonl_record(
     tokens: int,
     ram_peak_mb: float,
     vram_peak_mb: float = 0.0,
+    proposals: list[dict[str, Any]] | None = None,
+    tool_trace: list[dict[str, Any]] | None = None,
+    assistant_text: str = "",
 ) -> dict[str, Any]:
     expected_confirms = list(scenario.get("expect", {}).get("confirmations") or [])
     remaining_expected = list(expected_confirms)
@@ -109,6 +112,9 @@ def build_b2_jsonl_record(
         "confirm_requested": confirm_requested,
         "confirm_valid": confirm_valid,
         "confirm_excess": confirm_excess,
+        "proposals": list(proposals or []),
+        "tool_trace": list(tool_trace or []),
+        "assistant_text": assistant_text,
     }
 
 
@@ -259,6 +265,9 @@ def run_real_scenario(
             tokens=worker_res.get("tokens", 0),
             ram_peak_mb=worker_res.get("ram_peak_mb", 0.0),
             vram_peak_mb=vram_mb,
+            proposals=worker_res.get("proposals") or [],
+            tool_trace=worker_res.get("tool_trace") or [],
+            assistant_text=worker_res.get("assistant_text", ""),
         )
     finally:
         shutil.rmtree(run_dir, ignore_errors=True)

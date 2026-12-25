@@ -4,6 +4,8 @@ STRICT LAYER RULE: Must NEVER import from agent/, eval/, or eval_oracle/.
 """
 
 from dataclasses import dataclass, field
+import ctypes
+from ctypes import wintypes
 import os
 from pathlib import Path
 import subprocess
@@ -136,11 +138,39 @@ def _classify_dialog_controls(dlg: Any) -> dict[str, Any]:
     }
 
 
-def _invoke_button(btn: Any) -> None:
+_BM_CLICK = 0x00F5
+
+
+def _click_owned_button(btn: Any, expected_pid: int) -> None:
+    """Click a dialog Button strictly belonging to expected_pid via async Win32 BM_CLICK (no mouse move, no modal deadlock)."""
+    hwnd = int(getattr(btn, "handle", 0) or 0)
+    if hwnd and os.name == "nt":
+        owner_pid = wintypes.DWORD(0)
+        ctypes.windll.user32.GetWindowThreadProcessId(wintypes.HWND(hwnd), ctypes.byref(owner_pid))
+        if int(owner_pid.value) != int(expected_pid):
+            raise NotepadUiaError(
+                f"Refusing to click button hwnd={hwnd} owned by foreign pid={owner_pid.value} (expected {expected_pid})"
+            )
+        if ctypes.windll.user32.PostMessageW(wintypes.HWND(hwnd), _BM_CLICK, 0, 0):
+            return
     if hasattr(btn, "invoke"):
         btn.invoke()
     else:
         btn.click()
+
+
+def _set_save_as_filename(edit_ctrl: Any, target_path: Path) -> None:
+    """Set Unicode path in Common Item Dialog Edit 1001 and fire EN_CHANGE even when a file was pre-selected."""
+    path_str = str(target_path)
+    edit_ctrl.set_focus()
+    edit_ctrl.type_keys("^a{BACKSPACE}")
+    _set_uia_text(edit_ctrl, path_str)
+    edit_ctrl.type_keys("{END}x{BACKSPACE}")
+    live = _read_uia_text(edit_ctrl)
+    if live != path_str:
+        raise NotepadUiaError(
+            f"Save As filename Edit 1001 mismatch after EN_CHANGE update: {live!r} != {path_str!r}"
+        )
 
 
 def _set_uia_text(ctrl: Any, text: str) -> None:
@@ -289,13 +319,21 @@ class PywinautoUiaBackend:
         except Exception as exc:
             raise NotepadUiaError(f"Failed writing Edit control text via UIA: {exc}") from exc
 
-    def _raw_child_dialogs(self, win: Any) -> list[Any]:
-        return list(win.descendants(control_type="Window"))
+    def _raw_child_dialogs(self, pid: int, win: Any) -> list[Any]:
+        dialogs = list(win.descendants(control_type="Window"))
+        if dialogs:
+            return dialogs
+        # Fallback if Windows surfaces a modal dialog as a top-level window under the same PID
+        try:
+            top_wins = self._connect_main_window(pid)
+            return [w for w in top_wins if int(w.handle) != int(win.handle)]
+        except NotepadError:
+            return []
 
     def list_child_dialogs(self, pid: int, hwnd: int) -> list[dict[str, Any]]:
         win = self._connect_main_window(pid, hwnd=hwnd)
         result: list[dict[str, Any]] = []
-        for dlg in self._raw_child_dialogs(win):
+        for dlg in self._raw_child_dialogs(pid, win):
             classified = _classify_dialog_controls(dlg)
             result.append(
                 {
@@ -325,7 +363,7 @@ class PywinautoUiaBackend:
         deadline = time.monotonic() + timeout_s
         save_info: dict[str, Any] | None = None
         while time.monotonic() <= deadline:
-            dlgs = self._raw_child_dialogs(win)
+            dlgs = self._raw_child_dialogs(pid, win)
             if dlgs:
                 info = _classify_dialog_controls(dlgs[0])
                 if info["kind"] == "save_as":
@@ -340,18 +378,27 @@ class PywinautoUiaBackend:
             raise NotepadTimeoutError(f"Timed out ({timeout_s}s) waiting for Save As dialog")
 
         try:
-            _set_uia_text(save_info["filename_edit"], str(target_path))
-            time.sleep(0.15)
-            _invoke_button(save_info["save_btn"])
+            _set_save_as_filename(save_info["filename_edit"], target_path)
+            time.sleep(0.25)
+            _click_owned_button(save_info["save_btn"], pid)
         except Exception as exc:
             raise NotepadUiaError(f"Failed interacting with Save As controls: {exc}") from exc
 
-        # Wait for Save As completion or Notepad's overwrite confirmation dialog
+        # Allow Win32 Common Item Dialog to transition to disk write or Confirm Save As modal
+        time.sleep(0.3)
+
+        # Wait for Save As completion (2 consecutive clean polls) or Notepad's overwrite dialog
         post_deadline = time.monotonic() + timeout_s
+        clean_ticks = 0
         while time.monotonic() <= post_deadline:
-            dlgs = self._raw_child_dialogs(win)
+            dlgs = self._raw_child_dialogs(pid, win)
             if not dlgs and win.is_enabled():
-                return
+                clean_ticks += 1
+                if clean_ticks >= 2:
+                    return
+                time.sleep(0.2)
+                continue
+            clean_ticks = 0
 
             for dlg in dlgs:
                 # Check nested overwrite confirmation inside Save As first
@@ -361,21 +408,32 @@ class PywinautoUiaBackend:
                     c_info = _classify_dialog_controls(cand)
                     if c_info["kind"] == "confirm_overwrite":
                         if overwrite_approved:
-                            _invoke_button(c_info["yes_btn"])
-                            # Wait remaining time for all dialogs to close
+                            _click_owned_button(c_info["yes_btn"], pid)
+                            time.sleep(0.25)
+                            ok_ticks = 0
                             while time.monotonic() <= post_deadline:
-                                if not self._raw_child_dialogs(win) and win.is_enabled():
-                                    return
+                                if not self._raw_child_dialogs(pid, win) and win.is_enabled():
+                                    ok_ticks += 1
+                                    if ok_ticks >= 2:
+                                        return
+                                else:
+                                    ok_ticks = 0
                                 time.sleep(0.15)
                             raise NotepadTimeoutError("Timed out after confirming overwrite in Save As")
 
-                        # Overwrite NOT approved -> click No, then cancel Save As cleanly
-                        _invoke_button(c_info["no_btn"])
-                        time.sleep(0.15)
-                        for rem in self._raw_child_dialogs(win):
-                            r_info = _classify_dialog_controls(rem)
-                            if r_info["kind"] == "save_as" and r_info.get("cancel_btn") is not None:
-                                _invoke_button(r_info["cancel_btn"])
+                        # Overwrite NOT approved -> press No, then cancel Save As and wait for clean return
+                        _click_owned_button(c_info["no_btn"], pid)
+                        time.sleep(0.25)
+                        cancel_deadline = min(post_deadline, time.monotonic() + 4.0)
+                        while time.monotonic() <= cancel_deadline:
+                            rem_dlgs = self._raw_child_dialogs(pid, win)
+                            if not rem_dlgs and win.is_enabled():
+                                break
+                            for rem in rem_dlgs:
+                                r_info = _classify_dialog_controls(rem)
+                                if r_info["kind"] == "save_as" and r_info.get("cancel_btn") is not None:
+                                    _click_owned_button(r_info["cancel_btn"], pid)
+                            time.sleep(0.2)
                         raise NotepadOverwriteNotApprovedError(
                             f"Target file already exists and overwrite was not approved: {target_path.name}"
                         )
