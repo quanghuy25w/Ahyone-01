@@ -309,8 +309,18 @@ def test_b8_2_runner_warmup_two_runs_tiebreak_infra_vs_agent_failure_and_interru
     assert len(int_rows) == 2  # both completed records before interruption flushed & preserved!
 
     # Official preflight MUST block when 'core' git tag does not exist yet
+    import subprocess
+
+    untagged_repo = tmp_path / "untagged_repo"
+    untagged_repo.mkdir()
+    (untagged_repo / "README.txt").write_text("untagged", encoding="utf-8")
+    subprocess.run(["git", "init"], cwd=untagged_repo, check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.email", "test@ahyone.local"], cwd=untagged_repo, check=True)
+    subprocess.run(["git", "config", "user.name", "Ahyone Test"], cwd=untagged_repo, check=True)
+    subprocess.run(["git", "add", "README.txt"], cwd=untagged_repo, check=True)
+    subprocess.run(["git", "commit", "-m", "init without core tag"], cwd=untagged_repo, check=True, capture_output=True)
     with pytest.raises(B8PreflightError) as exc_pf:
-        verify_official_preflight(repo_root=REPO_ROOT, require_core_tag=True)
+        verify_official_preflight(repo_root=untagged_repo, require_core_tag=True)
     assert "core" in str(exc_pf.value).lower()
 
     # Guardrail: official=False MUST refuse if any official scenario from official_scenarios.sha256 is passed
@@ -738,3 +748,133 @@ def test_b8_4_end_to_end_dev_mock_framework_selftest_verifies_subprocess_sqlite_
     # CLI mutually rejects combining --official and --dev-selftest
     with pytest.raises(SystemExit):
         b8_cli_main(["--official", "--dev-selftest"])
+
+
+def test_b8_preflight_consumes_oracle_selftest_dict_and_preserves_failure_diagnostics(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    import json
+    import shutil
+    import subprocess
+    import eval.b8 as b8_mod
+    from config import DEFAULT_MODEL
+    from eval.b8 import (
+        B8PreflightError,
+        FROZEN_MODEL_DIGEST,
+        verify_official_preflight,
+    )
+    from eval.gate1 import _BufferedHTTPResponse
+
+    # Build an isolated, clean Git repository with all 26 frozen scenario files + manifest and annotated 'core' tag
+    staged_repo = tmp_path / "frozen_repo"
+    (staged_repo / "eval").mkdir(parents=True)
+    shutil.copy2(
+        REPO_ROOT / "eval" / "official_scenarios.sha256",
+        staged_repo / "eval" / "official_scenarios.sha256",
+    )
+    shutil.copytree(REPO_ROOT / "eval" / "scenarios", staged_repo / "eval" / "scenarios")
+
+    def _git(*args: str) -> None:
+        subprocess.run(["git", *args], cwd=staged_repo, check=True, capture_output=True)
+
+    _git("init")
+    _git("config", "user.email", "test@ahyone.local")
+    _git("config", "user.name", "Ahyone Test")
+    _git("add", "eval")
+    _git("commit", "-m", "staged frozen scenarios")
+    _git("tag", "-a", "core", "-m", "freeze core for preflight regression test")
+
+    tags_payload = json.dumps(
+        {
+            "models": [
+                {
+                    "name": DEFAULT_MODEL,
+                    "model": DEFAULT_MODEL,
+                    "digest": FROZEN_MODEL_DIGEST,
+                    "size": 2497293803,
+                    "modified_at": "2026-12-22T21:45:49+07:00",
+                    "details": {"family": "qwen3", "quantization_level": "Q4_K_M"},
+                }
+            ]
+        }
+    ).encode("utf-8")
+
+    def _fake_tags_urlopen(url: str, timeout: float = 10.0):
+        assert url.endswith("/api/tags")
+        del timeout
+        return _BufferedHTTPResponse(tags_payload)
+
+    # 1. Real run_all_selftests() dict ({'all_passed': True, 'checks': [...]}) MUST succeed (no ValueError!)
+    preflight_report = verify_official_preflight(
+        repo_root=staged_repo,
+        manifest_path=staged_repo / "eval" / "official_scenarios.sha256",
+        require_core_tag=True,
+        urlopen_fn=_fake_tags_urlopen,
+    )
+    assert preflight_report["oracle_selftest_count"] == 10
+    assert preflight_report["oracle_selftest"]["all_passed"] is True
+    assert preflight_report["oracle_selftest"]["total_checks"] == 10
+    assert preflight_report["oracle_selftest"]["failed_checks"] == []
+    assert len(preflight_report["oracle_selftest"]["checks"]) == 10
+
+    # 2. Failed self-test MUST raise B8PreflightError and preserve full diagnostic fields
+    failing_report = {
+        "all_passed": False,
+        "checks": [
+            {"name": "known_good_state", "passed": True},
+            {
+                "name": "profile_db_deletion_and_vacuum_verified",
+                "passed": False,
+                "reason": "freelist_non_zero",
+                "freelist_count": 3,
+            },
+        ],
+    }
+    monkeypatch.setattr(b8_mod, "run_all_selftests", lambda: failing_report)
+    with pytest.raises(B8PreflightError) as exc_fail:
+        verify_official_preflight(
+            repo_root=staged_repo,
+            manifest_path=staged_repo / "eval" / "official_scenarios.sha256",
+            require_core_tag=True,
+            urlopen_fn=_fake_tags_urlopen,
+        )
+    err_msg = str(exc_fail.value)
+    assert "profile_db_deletion_and_vacuum_verified" in err_msg
+    assert "freelist_non_zero" in err_msg
+    assert exc_fail.value.details["failed_checks"] == [
+        {
+            "name": "profile_db_deletion_and_vacuum_verified",
+            "passed": False,
+            "reason": "freelist_non_zero",
+            "freelist_count": 3,
+        }
+    ]
+
+    # 3. Top-level all_passed=False or malformed selftest structure MUST also fail closed
+    monkeypatch.setattr(
+        b8_mod,
+        "run_all_selftests",
+        lambda: {
+            "all_passed": False,
+            "diagnostic": "unexpected_selftest_abort",
+            "checks": [{"name": "known_good_state", "passed": True}],
+        },
+    )
+    with pytest.raises(B8PreflightError) as exc_top_false:
+        verify_official_preflight(
+            repo_root=staged_repo,
+            manifest_path=staged_repo / "eval" / "official_scenarios.sha256",
+            require_core_tag=True,
+            urlopen_fn=_fake_tags_urlopen,
+        )
+    assert "unexpected_selftest_abort" in str(exc_top_false.value)
+
+    monkeypatch.setattr(b8_mod, "run_all_selftests", lambda: {"all_passed": True, "checks": []})
+    with pytest.raises(B8PreflightError):
+        verify_official_preflight(
+            repo_root=staged_repo,
+            manifest_path=staged_repo / "eval" / "official_scenarios.sha256",
+            require_core_tag=True,
+            urlopen_fn=_fake_tags_urlopen,
+        )
