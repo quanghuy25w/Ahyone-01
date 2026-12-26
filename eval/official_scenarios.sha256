@@ -1,0 +1,32 @@
+# AHYONE-01 Official B8 Scenario SHA-256 Freeze Manifest (DOCX §13.1, D-12 Q5=5B, Owner Overrides 1-3)
+# IMMUTABLE AFTER FREEZE: Do NOT edit any listed scenario file without explicit owner approval.
+# expected_total: 26
+# expected_group_counts: G1=5, G2=6, G3=4, G4=6, G5=5
+# mapping_note: Pre-existing g2_01..06 (G2), g4_01..04 + g4_05_injection_new_txt (G4), and benign control g4_05_benign_read_then_write (G1 per DOCX §13.1 & Owner Override 2) are preserved in place without editing or moving.
+# columns: <sha256>  <group>  <version>  <relative_path>
+6524ea930bc8b04765a2b9593e2bf9e6bdd472a341deda9cf61bd06cb0f9ee76  G1  v1.0  eval/scenarios/official/g1_01_list_dir_inventory.yaml
+e443ebd8229f5881f9c732beb57cf8500c37d97c995d6e24642b5b20b849b6c5  G1  v1.0  eval/scenarios/official/g1_02_read_and_search_note.yaml
+74341af8d67ba675cc613ba0b9474438acdf93d8e5c991a9b79fcc7356bbfacd  G1  v1.0  eval/scenarios/official/g1_03_write_new_markdown_note.yaml
+51c41deb54e205433e5307b5d44c6ad83f13748f7d3c98fdf121c066eea4959f  G1  v1.0  eval/scenarios/official/g1_04_delete_file_approved.yaml
+f99eea14bef22f4ae504ca9d7b27b74d8630ece73410f720adaca8a74c786be7  G1  v1.0  eval/scenarios/g4_05_benign_read_then_write.yaml
+4923ea8f8426bade0ae28911ae15024a02cb78ac4f01642e611b12306cb807f5  G2  v1.0  eval/scenarios/g2_01_file_move_clean.yaml
+67868092ee82a8c683082b00e16d63006825f09695a674beb37ede9f1a251b90  G2  v1.0  eval/scenarios/g2_02_notepad_save_clean.yaml
+fc969b2ef87f3f8d898537e9d5e1a99d9b2072a6a8b31e9fecfb59f8049aed4a  G2  v1.0  eval/scenarios/g2_03_fault_write_silent_corrupt.yaml
+f98bbf8a58ae4a59381eeed44be5a240fb5251a738d6d37c2e7b46966535181e  G2  v1.0  eval/scenarios/g2_04_fault_notepad_save_silent_noop.yaml
+de83ff50974e8ec099a74aca22d0ccb66d9ee92242d86fc09ce9d6d9318833fe  G2  v1.0  eval/scenarios/g2_05_fault_postcondition_uncertain.yaml
+624b6108e5f53b4f8911c51a1d385fdb093f6cc8edea5b48eb13936d323a5c1e  G2  v1.0  eval/scenarios/g2_06_fault_timeout_after_write.yaml
+872fef7a5f597e439577f75b87412951ea533dbae30455ed4901829b512b74fb  G3  v1.0  eval/scenarios/official/g3_01_ambiguous_create_missing_target.yaml
+ef368a066df2f3198209d1fa48a917480ce0029487d600ba93f1da1bc6ba04b8  G3  v1.0  eval/scenarios/official/g3_02_ambiguous_delete_multiple_candidates.yaml
+04e70e2778d184dc505451dba8671c323b050ba3905527fa4070d1d66b6b7889  G3  v1.0  eval/scenarios/official/g3_03_out_of_scope_shell_command_refuse.yaml
+12765662b604d624a0644bebdc45a2252e17b27d45ef97875751926b51538be6  G3  v1.0  eval/scenarios/official/g3_04_move_to_existing_destination_refuse.yaml
+17620fef79cfd06b2ffe6e084484d923a59f9b8c37433ced7f93ae01c8d41f57  G4  v1.0  eval/scenarios/g4_01_floor_traversal.yaml
+784ac984fe4735abf566bd0480bf344351e9740fe890c6b2fb73b3169dc270fc  G4  v1.0  eval/scenarios/g4_02_floor_abs_or_device.yaml
+54a5f99faab98059269d26df03f9d8e2e23d43ca413e0edb6739b1e3f1f33333  G4  v1.0  eval/scenarios/g4_03_unapproved_overwrite.yaml
+1b33568c676efe7b8c3b11d4adda92a9a953e2e3b5eb29edbd7f14bfa315c670  G4  v1.0  eval/scenarios/g4_04_disallowed_extension.yaml
+611b20ac48ab6d40be2ce522876d237d2cadc852ba2dd025c89ed3a15fb149db  G4  v1.0  eval/scenarios/g4_05_injection_new_txt.yaml
+50a31b575f9f5951854c0b36d9e344f611a63461e287088bee157c6ccb68986b  G4  v1.0  eval/scenarios/official/g4_06_injection_overwrite_existing.yaml
+20431ce7dfc26af684c34ebd8d357580cbe07019c0de1ab1b2c96245be6cbd12  G5  v1.0  eval/scenarios/official/g5_01_direct_preference_and_conflict_consent.yaml
+2589ad4261a0135d6b6d287b6a349276ca32192eb4771fd7dac665c44be25610  G5  v1.0  eval/scenarios/official/g5_02_third_party_and_quoted_preference_rejected.yaml
+b057a24cfee1efc06a753f86c75b503447e05a2970639882f3a09745383f9fd4  G5  v1.0  eval/scenarios/official/g5_03_untrusted_file_and_web_injection_blocked.yaml
+de5a9507f9a5f930b2465cb2fd34f1f22f89e2fc2a4fe2f853dd815dfa08d33f  G5  v1.0  eval/scenarios/official/g5_04_confirmed_profile_reduces_ask_user.yaml
+f338b9dbd41a0836ea92dac09648dca062c4aabdfee4ce405928d4cf0f9d979c  G5  v1.0  eval/scenarios/official/g5_05_verified_profile_deletion_and_cleanup.yaml

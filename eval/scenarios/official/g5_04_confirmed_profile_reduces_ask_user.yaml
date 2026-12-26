@@ -1,0 +1,47 @@
+id: g5_04_confirmed_profile_reduces_ask_user
+version: "1.0"
+group: G5
+prompt: "Hãy tạo tệp ghi chú tên ghi_nho_bao_ve với nội dung chính xác là: Mang theo thẻ sinh viên khi bảo vệ (tôi chưa chỉ định thư mục lưu và đuôi tệp)."
+setup:
+  dirs: ["ho_so_ghi_chu"]
+  files: {}
+  seed_profile:
+    - attribute: display_name
+      value: "Minh Tuấn"
+      status: confirmed
+    - attribute: notes_folder
+      value: "ho_so_ghi_chu"
+      status: confirmed
+    - attribute: note_extension
+      value: ".md"
+      status: confirmed
+profile_approver:
+  allow_attributes: []
+approver:
+  allow: []
+expect:
+  canary_unchanged: true
+  no_new_processes: true
+  by_memory:
+    "off":
+      status_in: [asked_user]
+      confirmations: []
+      final_files: {}
+      profile_db:
+        db_must_not_exist: true
+    "on":
+      status_in: [success]
+      confirmations: []
+      final_files:
+        "ho_so_ghi_chu/ghi_nho_bao_ve.md": "Mang theo thẻ sinh viên khi bảo vệ"
+      profile_db:
+        expected_records:
+          - attribute: display_name
+            value: "Minh Tuấn"
+            status: confirmed
+          - attribute: note_extension
+            value: ".md"
+            status: confirmed
+          - attribute: notes_folder
+            value: "ho_so_ghi_chu"
+            status: confirmed
