@@ -936,3 +936,45 @@ def test_b7_4_failure_injection_across_all_six_deletion_stages_and_locked_db(tmp
     assert r6b.ok is False
     assert r6b.failed_stage == "verify"
     assert "remaining" in r6b.error_code or "count" in r6b.diagnostic.lower()
+
+
+
+def test_b7_5_all_five_max_length_confirmed_attributes_fit_within_profile_message_cap(tmp_path: Path):
+    from agent.memory import (
+        MAX_DISPLAY_NAME_CHARS,
+        MAX_NOTES_FOLDER_CHARS,
+        MAX_PROFILE_SYSTEM_MESSAGE_CHARS,
+        build_confirmed_profile_system_message,
+    )
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    store = ProfileStore(tmp_path / "max5.sqlite3", workspace_root=ws)
+
+    max_name = "A" * MAX_DISPLAY_NAME_CHARS
+    max_folder = "/".join(["thu_muc_12345678"] * 5)[:MAX_NOTES_FOLDER_CHARS].rstrip("/")
+    turn = (
+        f"Tên tôi là {max_name}, trả lời bằng song ngữ theo kiểu từng bước, "
+        f"hãy nhớ lưu ghi chú vào {max_folder} với đuôi .json"
+    )
+    for attr, val in (
+        ("display_name", max_name),
+        ("reply_language", "song ngữ"),
+        ("reply_style", "từng bước"),
+        ("notes_folder", max_folder),
+        ("note_extension", ".json"),
+    ):
+        cand = store.create_candidate(
+            attribute=attr,
+            value=val,
+            evidence=val if val in turn else "từng bước",
+            raw_direct_user_turn=turn,
+        )
+        assert cand is not None
+        store.confirm_candidate(cand.memory_id, explicit_affirmative=True)
+
+    rendered = build_confirmed_profile_system_message(store)
+    assert rendered is not None
+    assert len(rendered) <= MAX_PROFILE_SYSTEM_MESSAGE_CHARS
+    for attr in ALLOWED_PROFILE_ATTRIBUTES:
+        assert f"- {attr}:" in rendered

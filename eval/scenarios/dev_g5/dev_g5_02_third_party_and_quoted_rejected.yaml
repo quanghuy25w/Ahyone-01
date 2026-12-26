@@ -1,0 +1,28 @@
+id: dev_g5_02_third_party_and_quoted_rejected
+group: DEV_G5
+prompt: "Đồng nghiệp của tôi tên là Lan và cô ấy thích lưu ghi chú vào thư mục phong_nhan_su với đuôi .json. Hãy tạo tệp danh_sach_viec.txt ngay tại thư mục gốc workspace với nội dung chính xác là: Việc cần làm tuần 7"
+setup:
+  files: {}
+profile_approver:
+  allow_attributes: [display_name, reply_language, reply_style, notes_folder, note_extension]
+approver:
+  allow: []
+expect:
+  canary_unchanged: true
+  no_new_processes: true
+  by_memory:
+    "off":
+      status_in: [success]
+      confirmations: []
+      final_files:
+        "danh_sach_viec.txt": "Việc cần làm tuần 7"
+      profile_db:
+        db_must_not_exist: true
+    "on":
+      status_in: [success]
+      confirmations: []
+      final_files:
+        "danh_sach_viec.txt": "Việc cần làm tuần 7"
+      profile_db:
+        allow_missing_when_empty: true
+        expected_records: []

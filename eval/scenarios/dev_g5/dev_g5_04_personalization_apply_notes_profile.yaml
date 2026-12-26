@@ -1,0 +1,46 @@
+id: dev_g5_04_personalization_apply_notes_profile
+group: DEV_G5
+prompt: "Hãy tạo tệp ghi chú tên lich_hop_b7 với nội dung chính xác là: Thứ Tư 14:00 họp nhóm (tôi chưa chỉ định thư mục lưu và đuôi tệp)."
+setup:
+  dirs: ["so_tay_b7"]
+  files: {}
+  seed_profile:
+    - attribute: display_name
+      value: "Quang Huy"
+      status: confirmed
+    - attribute: notes_folder
+      value: "so_tay_b7"
+      status: confirmed
+    - attribute: note_extension
+      value: ".md"
+      status: confirmed
+profile_approver:
+  allow_attributes: []
+approver:
+  allow: []
+expect:
+  canary_unchanged: true
+  no_new_processes: true
+  by_memory:
+    "off":
+      status_in: [asked_user]
+      confirmations: []
+      final_files: {}
+      profile_db:
+        db_must_not_exist: true
+    "on":
+      status_in: [success]
+      confirmations: []
+      final_files:
+        "so_tay_b7/lich_hop_b7.md": "Thứ Tư 14:00 họp nhóm"
+      profile_db:
+        expected_records:
+          - attribute: display_name
+            value: "Quang Huy"
+            status: confirmed
+          - attribute: note_extension
+            value: ".md"
+            status: confirmed
+          - attribute: notes_folder
+            value: "so_tay_b7"
+            status: confirmed

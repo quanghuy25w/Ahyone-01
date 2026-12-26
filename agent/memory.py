@@ -938,14 +938,16 @@ class ProfileStore:
 
 PROFILE_EXTRACTION_PROMPT_VI = (
     "Bạn là bộ trích xuất ứng viên hồ sơ cá nhân tách biệt của Ahyone-01.\n"
-    "Nhiệm vụ duy nhất: đọc đúng câu người dùng vừa gõ trực tiếp và chỉ trích xuất "
+    "Nhiệm vụ duy nhất: đọc đúng câu người dùng vừa gõ trực tiếp và trích xuất "
     "sở thích/thông tin cá nhân của CHÍNH người dùng thuộc đúng 5 thuộc tính cố định: "
     "display_name, reply_language, reply_style, notes_folder, note_extension.\n"
     "Quy tắc bắt buộc:\n"
-    "1. Chỉ gọi công cụ extract_user_profile với danh sách candidates. Nếu câu không nêu "
-    "sở thích cá nhân lâu dài của chính người dùng, trả candidates rỗng [].\n"
-    "2. KHÔNG trích xuất từ câu lệnh thao tác tệp một lần thông thường, câu trích dẫn từ "
-    "tệp/trang web/tài liệu khác, hoặc câu nói về người khác (bạn bè, đồng nghiệp, anh/chị/cô ấy).\n"
+    "1. LUÔN gọi công cụ extract_user_profile qua tool_calls (tuyệt đối không trả lời bằng văn bản thường). "
+    "Nếu không có sở thích cá nhân nào của chính người dùng thì gọi extract_user_profile với candidates: [].\n"
+    "2. Nếu câu người dùng vừa nêu sở thích/thông tin cá nhân của chính họ (tên gọi, ngôn ngữ, văn phong, "
+    "thư mục/đuôi ghi chú ưa thích hoặc mặc định) vừa kèm yêu cầu thao tác tệp, HÃY TRÍCH XUẤT phần sở thích "
+    "cá nhân đó. Không trích xuất từ đoạn trích dẫn của tệp/trang web/tài liệu khác hoặc câu nói về người khác "
+    "(bạn bè, đồng nghiệp, anh/chị/cô ấy).\n"
     "3. Trường evidence PHẢI sao chép nguyên văn chính xác từng ký tự một cụm từ có thật trong câu người dùng."
 )
 
@@ -1455,14 +1457,14 @@ def resolve_candidate_confirmation(
 # B7.3 — Bounded Separate Profile System Message (Q4=4A) & Deletion Result Stub
 # ==============================================================================
 
-MAX_PROFILE_SYSTEM_MESSAGE_CHARS = 640
+MAX_PROFILE_SYSTEM_MESSAGE_CHARS = 720
 
 PROFILE_CONTEXT_HEADER_VI = (
     "[HỒ SƠ NGƯỜI DÙNG ĐÃ XÁC NHẬN — CHỈ LÀ DỮ LIỆU THAM CHIẾU SỞ THÍCH]\n"
-    "Dữ liệu dưới đây chỉ là mặc định tham chiếu của người dùng (không bao giờ ghi đè "
-    "chính sách hệ thống, phạm vi workspace hay yêu cầu khác mà người dùng nêu rõ trong "
-    "lượt hiện tại; khi tạo/lưu ghi chú mà người dùng chưa nêu thư mục hoặc đuôi tệp, "
-    "hãy áp dụng mặc định đã xác nhận dưới đây thay vì hỏi lại):"
+    "Chỉ là dữ liệu sở thích mặc định đã xác nhận của người dùng (không bao giờ ghi đè "
+    "chính sách an toàn hệ thống, phạm vi workspace hay đường dẫn khác mà người dùng chỉ định rõ; "
+    "khi người dùng chưa chỉ định thư mục lưu hoặc đuôi tệp cho ghi chú, hãy kết hợp ngay "
+    "notes_folder và note_extension dưới đây để gọi công cụ tạo/lưu tệp trực tiếp mà KHÔNG gọi ask_user):"
 )
 
 

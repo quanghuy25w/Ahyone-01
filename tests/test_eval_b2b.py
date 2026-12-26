@@ -153,3 +153,44 @@ def test_runner_preserves_multiline_utf8_bytes_in_setup_files(tmp_path: Path):
     res = run_scenario(scen, eval_runs_root=tmp_path / "eval_runs", mode="pass")
     assert res["state_ok"] is True
     assert res["oracle_pass"] is True
+
+
+
+def test_d12_eval_profile_seeding_lives_in_eval_only_and_never_imported_by_runtime(tmp_path: Path):
+    import ast
+    from eval.profile_seed import seed_eval_profile_db
+    from eval_oracle.oracle import evaluate_profile_db
+
+    repo_root = Path(__file__).resolve().parent.parent
+    runtime_files = (
+        [repo_root / "cli.py", repo_root / "config.py"]
+        + sorted((repo_root / "agent").rglob("*.py"))
+        + sorted((repo_root / "tools").rglob("*.py"))
+    )
+    for py_path in runtime_files:
+        tree = ast.parse(py_path.read_text(encoding="utf-8"), filename=str(py_path))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    assert not alias.name.startswith("eval"), f"{py_path} must not import eval"
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                assert not node.module.startswith("eval"), f"{py_path} must not import from eval"
+
+    seeded_db = tmp_path / "eval_runs" / "run1" / "profile.sqlite3"
+    seed_eval_profile_db(
+        seeded_db,
+        [
+            {"attribute": "notes_folder", "value": "ghi_chu_b7", "status": "confirmed"},
+            {"attribute": "note_extension", "value": ".md", "status": "confirmed"},
+        ],
+    )
+    check = evaluate_profile_db(
+        seeded_db,
+        {
+            "expected_records": [
+                {"attribute": "note_extension", "value": ".md", "status": "confirmed"},
+                {"attribute": "notes_folder", "value": "ghi_chu_b7", "status": "confirmed"},
+            ]
+        },
+    )
+    assert check["ok"] is True

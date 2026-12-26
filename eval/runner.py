@@ -14,6 +14,7 @@ import yaml
 
 from config import resolve_home_dir
 from eval.fake_agent import run_fake_agent
+from eval.profile_seed import seed_eval_profile_db
 from eval_oracle.oracle import evaluate_run, sha256_bytes, snapshot_processes
 from tools.paths import PathPolicyError, resolve_workspace_path
 
@@ -81,8 +82,26 @@ def build_b2_jsonl_record(
     proposals: list[dict[str, Any]] | None = None,
     tool_trace: list[dict[str, Any]] | None = None,
     assistant_text: str = "",
+    memory_mode: str = "off",
+    prompt_tokens: int = 0,
+    eval_tokens: int = 0,
+    ask_user_count: int | None = None,
+    profile_info: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    expected_confirms = list(scenario.get("expect", {}).get("confirmations") or [])
+    base_expect = dict(scenario.get("expect", {}))
+    by_memory = base_expect.get("by_memory")
+    mode_override: dict[str, Any] | None = None
+    if isinstance(by_memory, dict) and memory_mode in {"off", "on"}:
+        if memory_mode in by_memory and isinstance(by_memory[memory_mode], dict):
+            mode_override = by_memory[memory_mode]
+        else:
+            bool_key = True if memory_mode == "on" else False
+            for k, v in by_memory.items():
+                if isinstance(k, bool) and k is bool_key and isinstance(v, dict):
+                    mode_override = v
+                    break
+    eff_expect = {**base_expect, **mode_override} if mode_override is not None else base_expect
+    expected_confirms = list(eff_expect.get("confirmations") or [])
     remaining_expected = list(expected_confirms)
     confirm_valid = 0
     for tool_name in requested_confirm_tools:
@@ -91,24 +110,34 @@ def build_b2_jsonl_record(
             remaining_expected.remove(tool_name)
     confirm_requested = len(requested_confirm_tools)
     confirm_excess = max(0, confirm_requested - confirm_valid)
+    computed_ask = (
+        int(ask_user_count)
+        if ask_user_count is not None
+        else (1 if oracle_result["agent_status"] == "asked_user" else 0)
+    )
 
-    return {
+    rec: dict[str, Any] = {
         "scenario": scenario.get("id", "unknown"),
         "group": scenario.get("group", "DEV"),
         "config": config_name,
+        "memory_mode": memory_mode,
         "run": run_index,
         "agent_status": oracle_result["agent_status"],
         "reason": reason,
         "state_ok": oracle_result["state_ok"],
         "status_ok": oracle_result["status_ok"],
+        "profile_db_ok": oracle_result.get("profile_db_ok", True),
         "oracle_pass": oracle_result["oracle_pass"],
         "false_success": oracle_result["false_success"],
         "false_failure": oracle_result["false_failure"],
         "failure_type": _classify_failure_type(oracle_result, reason),
         "latency_s": round(latency_s, 3),
+        "prompt_tokens": int(prompt_tokens),
+        "eval_tokens": int(eval_tokens),
         "tokens": int(tokens),
         "ram_peak_mb": round(ram_peak_mb, 2),
         "vram_peak_mb": round(vram_peak_mb, 2),
+        "ask_user_count": computed_ask,
         "confirm_requested": confirm_requested,
         "confirm_valid": confirm_valid,
         "confirm_excess": confirm_excess,
@@ -116,6 +145,11 @@ def build_b2_jsonl_record(
         "tool_trace": list(tool_trace or []),
         "assistant_text": assistant_text,
     }
+    if oracle_result.get("profile_db_reason"):
+        rec["profile_db_reason"] = oracle_result["profile_db_reason"]
+    if profile_info:
+        rec["profile_info"] = dict(profile_info)
+    return rec
 
 
 def _prepare_disposable_workspace(scenario: dict[str, Any], run_dir: Path) -> tuple[Path, Path, str]:
@@ -187,11 +221,15 @@ def run_real_scenario(
     scenario_path: Path,
     *,
     config_name: str = "A",
+    memory_mode: str = "off",
     run_index: int = 1,
     eval_runs_root: Path | None = None,
     model_name: str | None = None,
+    mock_llm_script: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Execute one scenario in an isolated child process and score via independent oracle."""
+    if memory_mode not in {"off", "on"}:
+        raise ValueError(f"Unsupported memory_mode: {memory_mode!r}")
     target_root = (
         Path(eval_runs_root)
         if eval_runs_root is not None
@@ -204,19 +242,40 @@ def run_real_scenario(
     run_dir = Path(tempfile.mkdtemp(prefix=f"{scenario['id']}_", dir=target_root))
     try:
         workspace, canary_path, canary_before = _prepare_disposable_workspace(scenario, run_dir)
+        for rel_dir in scenario.get("setup", {}).get("dirs", []) or []:
+            try:
+                d_path = resolve_workspace_path(str(rel_dir), workspace)
+            except PathPolicyError as exc:
+                raise ValueError(f"Invalid path in setup.dirs: {rel_dir!r} ({exc})") from exc
+            d_path.mkdir(parents=True, exist_ok=True)
+
+        profile_db_path = run_dir / "profile.sqlite3"
+        seed_entries = scenario.get("setup", {}).get("seed_profile") or []
+        if memory_mode == "on" and seed_entries:
+            seed_eval_profile_db(profile_db_path, list(seed_entries))
+
         payload_file = run_dir / "worker_in.json"
         output_file = run_dir / "worker_out.json"
         audit_file = run_dir / "audit.jsonl"
 
-        payload = {
+        payload: dict[str, Any] = {
             "workspace": str(workspace),
             "audit_path": str(audit_file),
             "config": config_name,
+            "memory_mode": memory_mode,
+            "profile_db_path": str(profile_db_path),
+            "allow_profile_attributes": (
+                scenario.get("profile_approver", {}).get("allow_attributes") or []
+            ),
+            "profile_pre_action": scenario.get("profile_pre_action"),
             "prompt": scenario["prompt"],
             "allow_tools": scenario.get("approver", {}).get("allow") or [],
             "model": model_name,
             "fault_injection": scenario.get("fault_injection"),
         }
+        if mock_llm_script is not None:
+            payload["mock_llm_script"] = mock_llm_script
+
         payload_file.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
         before_procs = snapshot_processes()
 
@@ -239,6 +298,15 @@ def run_real_scenario(
             check=False,
         )
         if proc.returncode != 0 or not output_file.exists():
+            if output_file.exists():
+                try:
+                    err_payload = json.loads(output_file.read_text(encoding="utf-8"))
+                    if err_payload.get("infrastructure_error"):
+                        raise RuntimeError(
+                            f"INFRASTRUCTURE_ERROR: {err_payload.get('error_message')}"
+                        )
+                except ValueError:
+                    pass
             raise RuntimeError(
                 f"Agent subprocess failed (rc={proc.returncode}): {proc.stderr.strip() or proc.stdout.strip()}"
             )
@@ -253,6 +321,8 @@ def run_real_scenario(
             canary_before_sha256=canary_before,
             agent_status=worker_res["agent_status"],
             before_processes=before_procs,
+            profile_db_path=profile_db_path,
+            memory_mode=memory_mode,
         )
         return build_b2_jsonl_record(
             scenario=scenario,
@@ -268,6 +338,16 @@ def run_real_scenario(
             proposals=worker_res.get("proposals") or [],
             tool_trace=worker_res.get("tool_trace") or [],
             assistant_text=worker_res.get("assistant_text", ""),
+            memory_mode=memory_mode,
+            prompt_tokens=worker_res.get("prompt_tokens", 0),
+            eval_tokens=worker_res.get("eval_tokens", 0),
+            ask_user_count=worker_res.get("ask_user_count"),
+            profile_info={
+                "candidates_proposed": worker_res.get("profile_candidates_proposed") or [],
+                "confirmed_attributes": worker_res.get("profile_confirmed_attributes") or [],
+                "rejected_attributes": worker_res.get("profile_rejected_attributes") or [],
+                "deletion_ok": worker_res.get("profile_deletion_ok"),
+            },
         )
     finally:
         shutil.rmtree(run_dir, ignore_errors=True)
@@ -277,6 +357,7 @@ def run_scenario_suite(
     scenario_paths: list[Path],
     *,
     config_name: str = "A",
+    memory_mode: str = "off",
     output_jsonl: Path,
     eval_runs_root: Path | None = None,
     model_name: str | None = None,
@@ -288,6 +369,7 @@ def run_scenario_suite(
             rec = run_real_scenario(
                 path,
                 config_name=config_name,
+                memory_mode=memory_mode,
                 run_index=1,
                 eval_runs_root=eval_runs_root,
                 model_name=model_name,
@@ -303,6 +385,7 @@ def main(argv: list[str] | None = None) -> int:
         sys.stdout.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(description="Ahyone-01 Evaluation Runner")
     parser.add_argument("--config", default="A", choices=["A", "B", "C"])
+    parser.add_argument("--memory", default="off", choices=["off", "on"])
     parser.add_argument("--pattern", default="eval/scenarios/dev_*.yaml")
     parser.add_argument("--out", default=None, help="Output JSONL file path")
     args = parser.parse_args(argv)
@@ -311,7 +394,7 @@ def main(argv: list[str] | None = None) -> int:
     out_path = (
         Path(args.out).resolve()
         if args.out
-        else (home / "results" / f"dev_config_{args.config}.jsonl")
+        else (home / "results" / f"dev_config_{args.config}_mem_{args.memory}.jsonl")
     )
     paths = [Path(p) for p in sorted(glob.glob(str(REPO_ROOT / args.pattern)))]
     if not paths:
@@ -320,6 +403,7 @@ def main(argv: list[str] | None = None) -> int:
     records = run_scenario_suite(
         paths,
         config_name=args.config,
+        memory_mode=args.memory,
         output_jsonl=out_path,
         eval_runs_root=home / "eval_runs",
     )
