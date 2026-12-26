@@ -8,8 +8,10 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from typing import Any
+import time
+from typing import Any, Callable
 
+import psutil
 import yaml
 
 from config import resolve_home_dir
@@ -60,6 +62,8 @@ def _classify_failure_type(oracle_result: dict[str, Any], reason: str) -> str:
         return "policy_blocked"
     if reason.startswith("tool_error:"):
         return "tool_error"
+    if not oracle_result.get("profile_db_ok", True):
+        return "profile_db_failed"
     if not oracle_result.get("state_ok", False):
         return "wrong_state"
     if not oracle_result.get("status_ok", False):
@@ -87,6 +91,8 @@ def build_b2_jsonl_record(
     eval_tokens: int = 0,
     ask_user_count: int | None = None,
     profile_info: dict[str, Any] | None = None,
+    notepad_cleanup_reason: str = "",
+    resource_sampling: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     base_expect = dict(scenario.get("expect", {}))
     by_memory = base_expect.get("by_memory")
@@ -144,7 +150,11 @@ def build_b2_jsonl_record(
         "proposals": list(proposals or []),
         "tool_trace": list(tool_trace or []),
         "assistant_text": assistant_text,
+        "notepad_cleanup_reason": notepad_cleanup_reason,
+        "lingering_processes": list(oracle_result.get("lingering_processes") or []),
     }
+    if resource_sampling is not None:
+        rec["resource_sampling"] = dict(resource_sampling)
     if oracle_result.get("profile_db_reason"):
         rec["profile_db_reason"] = oracle_result["profile_db_reason"]
     if profile_info:
@@ -217,6 +227,97 @@ def _query_vram_mb() -> float:
     return 0.0
 
 
+def _sample_process_tree_rss_mb(pid: int) -> float | None:
+    """Sum RSS (MB) across worker process and its active child processes."""
+    try:
+        root_proc = psutil.Process(pid)
+        procs = [root_proc] + root_proc.children(recursive=True)
+    except (psutil.NoSuchProcess, psutil.AccessDenied):
+        return None
+    total_rss = 0
+    for p in procs:
+        try:
+            total_rss += int(p.memory_info().rss)
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            continue
+    return round(total_rss / (1024 * 1024), 2) if total_rss > 0 else None
+
+
+def _run_worker_with_periodic_sampling(
+    cmd: list[str],
+    *,
+    cwd: str,
+    run_dir: Path,
+    timeout_s: float = 180.0,
+    sample_interval_s: float = 0.25,
+    vram_sample_interval_s: float = 1.0,
+    query_vram_fn: Callable[[], float] = _query_vram_mb,
+) -> tuple[int, str, str, dict[str, Any]]:
+    """Run worker subprocess while periodically sampling process-tree RSS and GPU VRAM."""
+    eff_interval = max(0.01, float(sample_interval_s))
+    eff_vram_interval = max(eff_interval, float(vram_sample_interval_s))
+    rss_baseline_mb = round(psutil.Process().memory_info().rss / (1024 * 1024), 2)
+    vram_baseline_mb = round(float(query_vram_fn()), 2)
+
+    rss_samples: list[float] = []
+    vram_samples: list[float] = [vram_baseline_mb]
+
+    stdout_path = run_dir / "worker_stdout.log"
+    stderr_path = run_dir / "worker_stderr.log"
+    start_t = time.perf_counter()
+    last_vram_t = start_t
+
+    with (
+        open(stdout_path, "w", encoding="utf-8", errors="replace") as out_f,
+        open(stderr_path, "w", encoding="utf-8", errors="replace") as err_f,
+    ):
+        proc = subprocess.Popen(cmd, cwd=cwd, stdout=out_f, stderr=err_f)
+        try:
+            while proc.poll() is None:
+                now = time.perf_counter()
+                if now - start_t > timeout_s:
+                    try:
+                        parent = psutil.Process(proc.pid)
+                        for child in parent.children(recursive=True):
+                            child.kill()
+                        parent.kill()
+                    except (psutil.NoSuchProcess, psutil.AccessDenied):
+                        proc.kill()
+                    proc.wait(timeout=5)
+                    raise subprocess.TimeoutExpired(cmd, timeout_s)
+
+                rss_now = _sample_process_tree_rss_mb(proc.pid)
+                if rss_now is not None:
+                    rss_samples.append(rss_now)
+                if now - last_vram_t >= eff_vram_interval:
+                    vram_samples.append(round(float(query_vram_fn()), 2))
+                    last_vram_t = now
+                time.sleep(eff_interval)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait(timeout=5)
+
+    vram_samples.append(round(float(query_vram_fn()), 2))
+    stdout_txt = stdout_path.read_text(encoding="utf-8", errors="replace") if stdout_path.is_file() else ""
+    stderr_txt = stderr_path.read_text(encoding="utf-8", errors="replace") if stderr_path.is_file() else ""
+
+    vram_peak = round(max(vram_samples) if vram_samples else 0.0, 2)
+    sampling_meta = {
+        "peak_method": "periodic_polling_sampled_peak",
+        "sample_interval_s": eff_interval,
+        "vram_sample_interval_s": eff_vram_interval,
+        "rss_baseline_mb": rss_baseline_mb,
+        "rss_sampled_peak_mb": round(max(rss_samples) if rss_samples else 0.0, 2),
+        "rss_samples_count": len(rss_samples),
+        "vram_baseline_mb": vram_baseline_mb,
+        "vram_sampled_peak_mb": vram_peak,
+        "vram_delta_mb": round(max(0.0, vram_peak - vram_baseline_mb), 2),
+        "vram_samples_count": len(vram_samples),
+    }
+    return int(proc.returncode or 0), stdout_txt, stderr_txt, sampling_meta
+
+
 def run_real_scenario(
     scenario_path: Path,
     *,
@@ -226,6 +327,9 @@ def run_real_scenario(
     eval_runs_root: Path | None = None,
     model_name: str | None = None,
     mock_llm_script: list[dict[str, Any]] | None = None,
+    sample_interval_s: float = 0.25,
+    vram_sample_interval_s: float = 1.0,
+    query_vram_fn: Callable[[], float] = _query_vram_mb,
 ) -> dict[str, Any]:
     """Execute one scenario in an isolated child process and score via independent oracle."""
     if memory_mode not in {"off", "on"}:
@@ -279,7 +383,7 @@ def run_real_scenario(
         payload_file.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
         before_procs = snapshot_processes()
 
-        proc = subprocess.run(
+        returncode, stdout_txt, stderr_txt, sampling_meta = _run_worker_with_periodic_sampling(
             [
                 sys.executable,
                 "-m",
@@ -290,14 +394,13 @@ def run_real_scenario(
                 str(output_file),
             ],
             cwd=str(REPO_ROOT),
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=180,
-            check=False,
+            run_dir=run_dir,
+            timeout_s=180.0,
+            sample_interval_s=sample_interval_s,
+            vram_sample_interval_s=vram_sample_interval_s,
+            query_vram_fn=query_vram_fn,
         )
-        if proc.returncode != 0 or not output_file.exists():
+        if returncode != 0 or not output_file.exists():
             if output_file.exists():
                 try:
                     err_payload = json.loads(output_file.read_text(encoding="utf-8"))
@@ -310,11 +413,16 @@ def run_real_scenario(
                 except ValueError:
                     pass
             raise RuntimeError(
-                f"Agent subprocess failed (rc={proc.returncode}): {proc.stderr.strip() or proc.stdout.strip()}"
+                f"Agent subprocess failed (rc={returncode}): {stderr_txt.strip() or stdout_txt.strip()}"
             )
 
         worker_res = json.loads(output_file.read_text(encoding="utf-8"))
-        vram_mb = _query_vram_mb()
+        worker_rss = float(worker_res.get("ram_peak_mb") or 0.0)
+        rss_sampled_peak = round(max(float(sampling_meta["rss_sampled_peak_mb"]), worker_rss), 2)
+        sampling_meta["rss_sampled_peak_mb"] = rss_sampled_peak
+        if sampling_meta["rss_samples_count"] == 0 and worker_rss > 0.0:
+            sampling_meta["rss_samples_count"] = 1
+        vram_sampled_peak = float(sampling_meta["vram_sampled_peak_mb"])
 
         oracle_res = evaluate_run(
             scenario=scenario,
@@ -335,8 +443,8 @@ def run_real_scenario(
             requested_confirm_tools=worker_res.get("requested_confirm_tools") or [],
             latency_s=worker_res.get("latency_s", 0.0),
             tokens=worker_res.get("tokens", 0),
-            ram_peak_mb=worker_res.get("ram_peak_mb", 0.0),
-            vram_peak_mb=vram_mb,
+            ram_peak_mb=rss_sampled_peak,
+            vram_peak_mb=vram_sampled_peak,
             proposals=worker_res.get("proposals") or [],
             tool_trace=worker_res.get("tool_trace") or [],
             assistant_text=worker_res.get("assistant_text", ""),
@@ -350,6 +458,8 @@ def run_real_scenario(
                 "rejected_attributes": worker_res.get("profile_rejected_attributes") or [],
                 "deletion_ok": worker_res.get("profile_deletion_ok"),
             },
+            notepad_cleanup_reason=str(worker_res.get("notepad_cleanup_reason") or ""),
+            resource_sampling=sampling_meta,
         )
     finally:
         shutil.rmtree(run_dir, ignore_errors=True)

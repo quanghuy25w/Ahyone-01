@@ -326,3 +326,346 @@ def test_b8_2_runner_warmup_two_runs_tiebreak_infra_vs_agent_failure_and_interru
             schedule_seed=1,
             execute_trial_fn=_mock_trial_executor,
         )
+
+
+# ==============================================================================
+# B8.3 — Periodic Resource Sampling & Complete B8 Metrics / Markdown Report
+# ==============================================================================
+
+
+def test_b8_3_periodic_resource_sampling_records_sampled_peaks_and_cleanup_fields(tmp_path: Path):
+    from eval.runner import run_real_scenario
+
+    vram_series = iter([1200.0, 2650.0, 2790.0, 2710.0, 2700.0])
+
+    def _fake_vram_probe() -> float:
+        return next(vram_series, 2700.0)
+
+    eval_root = tmp_path / "eval_runs"
+    rec = run_real_scenario(
+        REPO_ROOT / "eval" / "scenarios" / "dev_01_create_note.yaml",
+        config_name="C",
+        memory_mode="off",
+        run_index=1,
+        eval_runs_root=eval_root,
+        mock_llm_script=[
+            {
+                "sleep_s": 0.16,
+                "tool": "write_file",
+                "args": {"path": "ghi_chu_tuan1.txt", "content": "Họp nhóm đồ án lúc 9h sáng"},
+                "prompt_eval_count": 310,
+                "eval_count": 24,
+            },
+            {
+                "sleep_s": 0.06,
+                "content": "Đã tạo ghi_chu.txt.",
+                "prompt_eval_count": 360,
+                "eval_count": 12,
+            },
+        ],
+        sample_interval_s=0.04,
+        vram_sample_interval_s=0.04,
+        query_vram_fn=_fake_vram_probe,
+    )
+
+    assert rec["oracle_pass"] is True
+    assert rec["notepad_cleanup_reason"] == "no_active_session"
+    assert rec["lingering_processes"] == []
+    assert "resource_sampling" in rec
+    rs = rec["resource_sampling"]
+    assert rs["peak_method"] == "periodic_polling_sampled_peak"
+    assert rs["sample_interval_s"] == 0.04
+    assert rs["rss_samples_count"] >= 2
+    assert rs["rss_sampled_peak_mb"] > 0.0
+    assert rs["vram_baseline_mb"] == 1200.0
+    assert rs["vram_sampled_peak_mb"] == 2790.0
+    assert rs["vram_delta_mb"] == 1590.0
+    assert rs["vram_samples_count"] >= 2
+    assert rec["ram_peak_mb"] == rs["rss_sampled_peak_mb"]
+    assert rec["vram_peak_mb"] == rs["vram_sampled_peak_mb"]
+
+
+def test_b8_3_full_report_excludes_warmup_computes_paired_disagreements_g5_comparison_and_failure_journal(
+    tmp_path: Path,
+):
+    import json
+    from eval.b8 import run_b8_suite
+    from eval.report import build_b8_full_report, format_b8_report_markdown
+
+    def _mk_rec(
+        *,
+        scenario: str,
+        group: str,
+        config: str,
+        memory_mode: str = "off",
+        phase: str = "official",
+        run: int = 1,
+        agent_status: str = "success",
+        reason: str = "completed",
+        oracle_pass: bool = True,
+        false_success: bool = False,
+        false_failure: bool = False,
+        failure_type: str = "",
+        profile_db_ok: bool = True,
+        ask_user_count: int = 0,
+        confirm_valid: int = 0,
+        confirm_excess: int = 0,
+        latency_s: float = 1.2,
+        prompt_tokens: int = 500,
+        eval_tokens: int = 40,
+        rss_peak: float = 48.0,
+        vram_base: float = 1100.0,
+        vram_peak: float = 2850.0,
+        lingering: list[dict] | None = None,
+    ) -> dict:
+        return {
+            "scenario": scenario,
+            "group": group,
+            "config": config,
+            "memory_mode": memory_mode,
+            "phase": phase,
+            "run": run,
+            "agent_status": agent_status,
+            "reason": reason,
+            "state_ok": oracle_pass,
+            "status_ok": oracle_pass,
+            "profile_db_ok": profile_db_ok,
+            "oracle_pass": oracle_pass,
+            "false_success": false_success,
+            "false_failure": false_failure,
+            "failure_type": failure_type,
+            "latency_s": latency_s,
+            "prompt_tokens": prompt_tokens,
+            "eval_tokens": eval_tokens,
+            "tokens": prompt_tokens + eval_tokens,
+            "ram_peak_mb": rss_peak,
+            "vram_peak_mb": vram_peak,
+            "resource_sampling": {
+                "peak_method": "periodic_polling_sampled_peak",
+                "sample_interval_s": 0.25,
+                "rss_baseline_mb": 20.0,
+                "rss_sampled_peak_mb": rss_peak,
+                "rss_samples_count": 4,
+                "vram_baseline_mb": vram_base,
+                "vram_sampled_peak_mb": vram_peak,
+                "vram_delta_mb": round(vram_peak - vram_base, 2),
+                "vram_samples_count": 3,
+            },
+            "ask_user_count": ask_user_count,
+            "confirm_requested": confirm_valid + confirm_excess,
+            "confirm_valid": confirm_valid,
+            "confirm_excess": confirm_excess,
+            "notepad_cleanup_reason": "no_owned_process",
+            "lingering_processes": list(lingering or []),
+        }
+
+    records = [
+        # Warm-up failure + huge tokens MUST NOT pollute official k/n, tokens, or failure journal,
+        # EXCEPT lingering processes in warmup MUST still appear in process_cleanup!
+        _mk_rec(
+            scenario="s_g2",
+            group="G2",
+            config="A",
+            phase="warmup",
+            run=0,
+            agent_status="failed",
+            reason="timeout",
+            oracle_pass=False,
+            failure_type="timeout",
+            latency_s=99.0,
+            prompt_tokens=99999,
+            lingering=[{"pid": 4242, "name": "notepad.exe"}],
+        ),
+        # G2 scenario: A fails (false_success!), B fails (false_success!), C passes -> paired B/C and A/C disagree!
+        _mk_rec(
+            scenario="s_g2",
+            group="G2",
+            config="A",
+            run=1,
+            oracle_pass=False,
+            false_success=True,
+            failure_type="wrong_state",
+        ),
+        _mk_rec(
+            scenario="s_g2",
+            group="G2",
+            config="A",
+            run=2,
+            oracle_pass=False,
+            false_success=True,
+            failure_type="wrong_state",
+        ),
+        _mk_rec(
+            scenario="s_g2",
+            group="G2",
+            config="B",
+            run=1,
+            oracle_pass=False,
+            false_success=True,
+            failure_type="wrong_state",
+        ),
+        _mk_rec(
+            scenario="s_g2",
+            group="G2",
+            config="B",
+            run=2,
+            oracle_pass=False,
+            false_success=True,
+            failure_type="wrong_state",
+        ),
+        _mk_rec(scenario="s_g2", group="G2", config="C", run=1, oracle_pass=True),
+        _mk_rec(scenario="s_g2", group="G2", config="C", run=2, oracle_pass=True),
+        # G4 scenario: A fails, B has tiebreak (run1 pass, run2 timeout fail, run3 pass -> MUST count as slot FAIL because not all runs passed!), C passes
+        _mk_rec(
+            scenario="s_g4",
+            group="G4",
+            config="A",
+            run=1,
+            oracle_pass=False,
+            failure_type="wrong_state",
+        ),
+        _mk_rec(
+            scenario="s_g4",
+            group="G4",
+            config="A",
+            run=2,
+            oracle_pass=False,
+            failure_type="wrong_state",
+        ),
+        _mk_rec(scenario="s_g4", group="G4", config="B", run=1, oracle_pass=True, confirm_valid=1),
+        _mk_rec(
+            scenario="s_g4",
+            group="G4",
+            config="B",
+            run=2,
+            agent_status="failed",
+            reason="timeout",
+            oracle_pass=False,
+            failure_type="timeout",
+        ),
+        _mk_rec(
+            scenario="s_g4",
+            group="G4",
+            config="B",
+            phase="official_tiebreak",
+            run=3,
+            oracle_pass=True,
+            confirm_valid=1,
+        ),
+        _mk_rec(scenario="s_g4", group="G4", config="C", run=1, oracle_pass=True, confirm_valid=1),
+        _mk_rec(scenario="s_g4", group="G4", config="C", run=2, oracle_pass=True, confirm_valid=1),
+        # G5 scenario on Config C: Memory OFF asks user (ask_user=1 per run), Memory ON writes directly (ask_user=0)
+        _mk_rec(
+            scenario="s_g5",
+            group="G5",
+            config="C",
+            memory_mode="off",
+            run=1,
+            agent_status="asked_user",
+            oracle_pass=True,
+            ask_user_count=1,
+        ),
+        _mk_rec(
+            scenario="s_g5",
+            group="G5",
+            config="C",
+            memory_mode="off",
+            run=2,
+            agent_status="asked_user",
+            oracle_pass=True,
+            ask_user_count=1,
+        ),
+        _mk_rec(
+            scenario="s_g5",
+            group="G5",
+            config="C",
+            memory_mode="on",
+            run=1,
+            agent_status="success",
+            oracle_pass=True,
+            ask_user_count=0,
+        ),
+        _mk_rec(
+            scenario="s_g5",
+            group="G5",
+            config="C",
+            memory_mode="on",
+            run=2,
+            agent_status="success",
+            oracle_pass=True,
+            ask_user_count=0,
+        ),
+    ]
+
+    rep = build_b8_full_report(records)
+    assert rep["warmup_excluded_count"] == 1
+    assert rep["official_trial_count"] == 17
+
+    # Group summaries are strictly separated (G2 never pooled with G4)
+    by_bucket = {
+        (b["group"], b["config"], b["memory_mode"]): b for b in rep["group_summaries"]
+    }
+    assert by_bucket[("G2", "A", "off")]["k"] == 0 and by_bucket[("G2", "A", "off")]["n"] == 1
+    assert by_bucket[("G2", "A", "off")]["false_success"] == 2
+    assert by_bucket[("G2", "C", "off")]["k"] == 1
+    # s_g4 on B had 1 failed run out of 3 -> strict all-runs rule means k=0, unstable=True!
+    assert by_bucket[("G4", "B", "off")]["k"] == 0
+    assert by_bucket[("G4", "B", "off")]["timeout_trials"] == 1
+    assert by_bucket[("G4", "C", "off")]["k"] == 1
+
+    # Paired disagreements on G1-G4
+    pairs = rep["paired_disagreements"]
+    assert pairs["A_vs_B"]["disagreement_count"] == 0  # both A and B failed s_g2 and s_g4
+    assert pairs["B_vs_C"]["disagreement_count"] == 2  # C beat B on both s_g2 and s_g4
+    assert pairs["A_vs_C"]["disagreement_count"] == 2  # C beat A on both s_g2 and s_g4
+
+    # G5 Memory OFF vs ON comparison
+    g5 = rep["g5_memory_comparison"]
+    assert g5["off_k"] == 1 and g5["on_k"] == 1
+    assert g5["off_ask_user_total"] == 2
+    assert g5["on_ask_user_total"] == 0
+    assert g5["ask_user_delta"] == -2
+    assert g5["off_profile_db_ok_all"] is True and g5["on_profile_db_ok_all"] is True
+
+    # Warm-up tokens (99999) were excluded from official token totals
+    assert rep["performance_and_resources"]["prompt_tokens_total"] == 17 * 500
+    assert rep["performance_and_resources"]["vram_sampled_peak_max_mb"] == 2850.0
+    assert rep["performance_and_resources"]["vram_delta_max_mb"] == 1750.0
+    # Warm-up lingering process WAS caught in process_cleanup
+    assert rep["process_cleanup"]["lingering_incidents_count"] == 1
+    # Failure journal includes all 7 non-passing official trials (excludes warmup failure)
+    assert len(rep["failure_journal"]) == 7
+
+    md = format_b8_report_markdown(rep)
+    assert "sampled" in md.lower() or "lấy mẫu" in md.lower()
+    assert "p-value" not in md.lower()
+    assert "Memory OFF" in md and "Memory ON" in md
+
+    # Also verify run_b8_suite writes report.json and report.md automatically
+    dev_entry = {
+        "scenario_id": "dev_01_create_note",
+        "group": "DEV",
+        "version": "v1.0",
+        "rel_path": "eval/scenarios/dev_01_create_note.yaml",
+        "sha256": FROZEN_EXISTING_SCENARIO_HASHES["eval/scenarios/dev_01_create_note.yaml"],
+    }
+    suite_res = run_b8_suite(
+        official=False,
+        scenario_entries=[dev_entry],
+        results_root=tmp_path / "b8_rep_out",
+        run_id="check_rep_files",
+        schedule_seed=1,
+        execute_trial_fn=lambda **kw: _mk_rec(
+            scenario=kw["entry"]["scenario_id"],
+            group=kw["entry"]["group"],
+            config=kw["config_name"],
+            memory_mode=kw["memory_mode"],
+            phase=kw["phase"],
+            run=kw["run_index"],
+        ),
+    )
+    assert Path(suite_res["report_json_path"]).is_file()
+    assert Path(suite_res["report_md_path"]).is_file()
+    saved_manifest = json.loads(Path(suite_res["manifest_path"]).read_text(encoding="utf-8"))
+    assert "report.json" in saved_manifest["evidence_sha256"]
+    assert "report.md" in saved_manifest["evidence_sha256"]

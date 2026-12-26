@@ -704,6 +704,16 @@ def run_b8_suite(
                 "Phát hiện mã nguồn, Oracle, prompt hoặc kịch bản bị thay đổi giữa đợt chạy B8!"
             )
 
+        from eval.report import build_b8_full_report, format_b8_report_markdown
+
+        report_data = build_b8_full_report(all_records, manifest=_build_manifest_payload())
+        _write_json_atomic_fsync(report_json_path, report_data)
+        md_text = format_b8_report_markdown(report_data)
+        with open(report_md_path, "w", encoding="utf-8") as md_handle:
+            md_handle.write(md_text)
+            md_handle.flush()
+            os.fsync(md_handle.fileno())
+
         run_status = "completed"
     except KeyboardInterrupt as exc:
         run_status = "incomplete"
