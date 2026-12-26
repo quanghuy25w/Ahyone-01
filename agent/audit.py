@@ -9,6 +9,9 @@ from typing import Any
 
 
 _REDACTED_CONTENT_FIELDS = frozenset({"content", "text", "question", "reason"})
+_ALLOWED_PROFILE_ATTRIBUTES = frozenset(
+    {"display_name", "reply_language", "reply_style", "notes_folder", "note_extension"}
+)
 
 
 def _sha256_text(value: str) -> str:
@@ -33,17 +36,39 @@ class AuditLogger:
     def __init__(self, log_path: Path) -> None:
         self.log_path = Path(log_path)
 
-    def _append(self, payload: dict[str, Any]) -> None:
+    def _write_line(self, record: dict[str, Any]) -> None:
         self.log_path.parent.mkdir(parents=True, exist_ok=True)
-        record = {
-            "timestamp_utc": datetime.now(timezone.utc).isoformat(),
-            **payload,
-        }
         line = json.dumps(record, ensure_ascii=False) + "\n"
         with open(self.log_path, "a", encoding="utf-8") as handle:
             handle.write(line)
             handle.flush()
             os.fsync(handle.fileno())
+
+    def _append(self, payload: dict[str, Any]) -> None:
+        record = {
+            "timestamp_utc": datetime.now(timezone.utc).isoformat(),
+            **payload,
+        }
+        self._write_line(record)
+
+    def log_profile_event(
+        self,
+        *,
+        event: str,
+        memory_id: str | None,
+        attribute: str | None,
+    ) -> None:
+        """Record a D-12 profile audit event storing ONLY memory_id, attribute, event, and time."""
+        safe_attr = attribute if (isinstance(attribute, str) and attribute in _ALLOWED_PROFILE_ATTRIBUTES) else None
+        safe_mid = memory_id if (isinstance(memory_id, str) and memory_id.strip()) else None
+        self._write_line(
+            {
+                "memory_id": safe_mid,
+                "attribute": safe_attr,
+                "event": str(event),
+                "time": datetime.now(timezone.utc).isoformat(),
+            }
+        )
 
     def log_step(
         self,
