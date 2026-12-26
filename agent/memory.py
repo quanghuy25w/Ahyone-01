@@ -643,64 +643,293 @@ class ProfileStore:
     def clear_runtime_buffers(self) -> None:
         self._cached_confirmed.clear()
 
-    def delete_attribute(self, attribute: str) -> "DeletionResult":
+    def delete_attribute(
+        self,
+        attribute: str,
+        *,
+        _stage_hook: Callable[[str, sqlite3.Connection | None], None] | None = None,
+    ) -> "DeletionResult":
         if attribute not in ALLOWED_PROFILE_ATTRIBUTES:
             raise ProfileValidationError("unknown_attribute", repr(attribute))
-        return self._execute_deletion(scope_attribute=attribute)
+        return self._execute_deletion(scope_attribute=attribute, _stage_hook=_stage_hook)
 
-    def delete_all_profile(self) -> "DeletionResult":
-        return self._execute_deletion(scope_attribute=None)
+    def delete_all_profile(
+        self,
+        *,
+        _stage_hook: Callable[[str, sqlite3.Connection | None], None] | None = None,
+    ) -> "DeletionResult":
+        return self._execute_deletion(scope_attribute=None, _stage_hook=_stage_hook)
 
-    def _execute_deletion(self, *, scope_attribute: str | None) -> "DeletionResult":
+    def _fail_deletion(
+        self,
+        *,
+        scope_attribute: str | None,
+        stage: str,
+        error_code: str,
+        diagnostic: str,
+        completed: list[str],
+    ) -> "DeletionResult":
+        self._log_audit("profile_delete_failed", None, scope_attribute)
+        return DeletionResult(
+            ok=False,
+            deleted_count=0,
+            failed_stage=stage,
+            error_code=error_code,
+            diagnostic=diagnostic,
+            stages_completed=tuple(completed),
+        )
+
+    def _execute_deletion(
+        self,
+        *,
+        scope_attribute: str | None,
+        _stage_hook: Callable[[str, sqlite3.Connection | None], None] | None = None,
+    ) -> "DeletionResult":
+        """Execute canonical 6-stage deletion without manual zero-fill or record restoration (D-12 §0.3)."""
         self._ensure_init()
-        conn = self._connect()
+        completed: list[str] = []
         deleted_ids: list[tuple[str, str]] = []
+        conn: sqlite3.Connection | None = None
+
         try:
-            conn.execute("PRAGMA secure_delete = ON")
-            conn.execute("BEGIN IMMEDIATE")
-            if scope_attribute is not None:
-                rows = conn.execute(
-                    "SELECT memory_id, attribute FROM profile WHERE subject = 'user' AND attribute = ?",
-                    (scope_attribute,),
-                ).fetchall()
-                deleted_ids = [(str(r["memory_id"]), str(r["attribute"])) for r in rows]
-                conn.execute(
-                    "DELETE FROM profile WHERE subject = 'user' AND attribute = ?",
-                    (scope_attribute,),
-                )
-            else:
-                rows = conn.execute(
-                    "SELECT memory_id, attribute FROM profile WHERE subject = 'user'"
-                ).fetchall()
-                deleted_ids = [(str(r["memory_id"]), str(r["attribute"])) for r in rows]
-                conn.execute("DELETE FROM profile WHERE subject = 'user'")
-            conn.execute("COMMIT")
-            self.clear_runtime_buffers()
-            conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-            conn.execute("VACUUM")
-            conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-        except sqlite3.Error as exc:
+            conn = self._connect()
+
+            # Stage 1: Enable and verify SQLite PRAGMA secure_delete=ON
             try:
-                conn.execute("ROLLBACK")
-            except sqlite3.Error:
-                pass
-            self._log_audit("profile_delete_failed", None, scope_attribute)
-            return DeletionResult(
-                ok=False,
-                deleted_count=0,
-                failed_stage="transactional_delete",
+                conn.execute("PRAGMA secure_delete = ON")
+                if _stage_hook is not None:
+                    _stage_hook("after_secure_delete_set", conn)
+                sd_row = conn.execute("PRAGMA secure_delete").fetchone()
+                if sd_row is None or int(sd_row[0]) < 1:
+                    return self._fail_deletion(
+                        scope_attribute=scope_attribute,
+                        stage="secure_delete_pragma",
+                        error_code="secure_delete_not_enabled",
+                        diagnostic="PRAGMA secure_delete did not return >= 1",
+                        completed=completed,
+                    )
+                completed.append("secure_delete_pragma")
+            except Exception as exc:
+                return self._fail_deletion(
+                    scope_attribute=scope_attribute,
+                    stage="secure_delete_pragma",
+                    error_code=type(exc).__name__,
+                    diagnostic=type(exc).__name__,
+                    completed=completed,
+                )
+
+            # Stage 2: Transactional deletion (BEGIN IMMEDIATE ... COMMIT)
+            try:
+                if _stage_hook is not None:
+                    _stage_hook("before_transactional_delete", conn)
+                conn.execute("BEGIN IMMEDIATE")
+                if scope_attribute is not None:
+                    rows = conn.execute(
+                        "SELECT memory_id, attribute FROM profile WHERE subject = 'user' AND attribute = ?",
+                        (scope_attribute,),
+                    ).fetchall()
+                    deleted_ids = [(str(r["memory_id"]), str(r["attribute"])) for r in rows]
+                    conn.execute(
+                        "DELETE FROM profile WHERE subject = 'user' AND attribute = ?",
+                        (scope_attribute,),
+                    )
+                else:
+                    rows = conn.execute(
+                        "SELECT memory_id, attribute FROM profile WHERE subject = 'user'"
+                    ).fetchall()
+                    deleted_ids = [(str(r["memory_id"]), str(r["attribute"])) for r in rows]
+                    conn.execute("DELETE FROM profile WHERE subject = 'user'")
+                conn.execute("COMMIT")
+                completed.append("transactional_delete")
+            except Exception as exc:
+                try:
+                    conn.execute("ROLLBACK")
+                except sqlite3.Error:
+                    pass
+                return self._fail_deletion(
+                    scope_attribute=scope_attribute,
+                    stage="transactional_delete",
+                    error_code=type(exc).__name__,
+                    diagnostic=type(exc).__name__,
+                    completed=completed,
+                )
+
+            # Stage 3: Clear application-owned runtime buffers
+            try:
+                if scope_attribute is not None:
+                    self._cached_confirmed.pop(scope_attribute, None)
+                else:
+                    self.clear_runtime_buffers()
+                if _stage_hook is not None:
+                    _stage_hook("clear_buffers", conn)
+                completed.append("clear_buffers")
+            except Exception as exc:
+                return self._fail_deletion(
+                    scope_attribute=scope_attribute,
+                    stage="clear_buffers",
+                    error_code=type(exc).__name__,
+                    diagnostic=type(exc).__name__,
+                    completed=completed,
+                )
+
+            # Stage 4: Checkpoint and truncate WAL (must report busy == 0)
+            try:
+                if _stage_hook is not None:
+                    _stage_hook("before_wal_checkpoint", conn)
+                cp = conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+                if cp is None or int(cp[0]) != 0:
+                    busy_val = cp[0] if cp is not None else "unknown"
+                    return self._fail_deletion(
+                        scope_attribute=scope_attribute,
+                        stage="wal_checkpoint",
+                        error_code="wal_checkpoint_busy",
+                        diagnostic=f"PRAGMA wal_checkpoint(TRUNCATE) busy={busy_val}",
+                        completed=completed,
+                    )
+                completed.append("wal_checkpoint")
+            except Exception as exc:
+                return self._fail_deletion(
+                    scope_attribute=scope_attribute,
+                    stage="wal_checkpoint",
+                    error_code=type(exc).__name__,
+                    diagnostic=type(exc).__name__,
+                    completed=completed,
+                )
+
+            # Stage 5: Execute VACUUM and re-truncate WAL
+            try:
+                if _stage_hook is not None:
+                    _stage_hook("before_vacuum", conn)
+                conn.execute("VACUUM")
+                cp_post = conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+                if cp_post is not None and int(cp_post[0]) != 0:
+                    return self._fail_deletion(
+                        scope_attribute=scope_attribute,
+                        stage="vacuum",
+                        error_code="post_vacuum_checkpoint_busy",
+                        diagnostic=f"Post-VACUUM wal_checkpoint busy={cp_post[0]}",
+                        completed=completed,
+                    )
+                completed.append("vacuum")
+            except Exception as exc:
+                return self._fail_deletion(
+                    scope_attribute=scope_attribute,
+                    stage="vacuum",
+                    error_code=type(exc).__name__,
+                    diagnostic=type(exc).__name__,
+                    completed=completed,
+                )
+        finally:
+            if conn is not None:
+                try:
+                    conn.close()
+                except sqlite3.Error:
+                    pass
+                conn = None
+
+        # Stage 6: Independent read-only verification of DB records, freelist, and sidecar artifacts
+        try:
+            if _stage_hook is not None:
+                _stage_hook("before_verify", None)
+
+            journal_path = Path(str(self.db_path) + "-journal")
+            wal_path = Path(str(self.db_path) + "-wal")
+            shm_path = Path(str(self.db_path) + "-shm")
+
+            if journal_path.exists():
+                return self._fail_deletion(
+                    scope_attribute=scope_attribute,
+                    stage="verify",
+                    error_code="unexpected_sidecar_artifact",
+                    diagnostic="Unexpected rollback journal sidecar remains",
+                    completed=completed,
+                )
+
+            for sidecar in self.db_path.parent.glob(f"{self.db_path.name}-*"):
+                if sidecar not in (wal_path, shm_path):
+                    return self._fail_deletion(
+                        scope_attribute=scope_attribute,
+                        stage="verify",
+                        error_code="unexpected_sidecar_artifact",
+                        diagnostic=f"Unexpected sidecar artifact: {sidecar.name}",
+                        completed=completed,
+                    )
+
+            ro_uri = f"file:{self.db_path.as_posix()}?mode=ro"
+            ro_conn = sqlite3.connect(
+                ro_uri,
+                uri=True,
+                timeout=self.busy_timeout_ms / 1000.0,
+            )
+            try:
+                ic = ro_conn.execute("PRAGMA integrity_check").fetchone()
+                if not ic or str(ic[0]).lower() != "ok":
+                    return self._fail_deletion(
+                        scope_attribute=scope_attribute,
+                        stage="verify",
+                        error_code="integrity_check_failed",
+                        diagnostic="PRAGMA integrity_check did not return ok",
+                        completed=completed,
+                    )
+                if scope_attribute is not None:
+                    rem = ro_conn.execute(
+                        "SELECT COUNT(*) FROM profile WHERE subject = 'user' AND attribute = ?",
+                        (scope_attribute,),
+                    ).fetchone()
+                else:
+                    rem = ro_conn.execute(
+                        "SELECT COUNT(*) FROM profile WHERE subject = 'user'"
+                    ).fetchone()
+                rem_count = int(rem[0]) if rem is not None else -1
+                if rem_count != 0:
+                    return self._fail_deletion(
+                        scope_attribute=scope_attribute,
+                        stage="verify",
+                        error_code="remaining_records_detected",
+                        diagnostic=f"Remaining record count={rem_count}",
+                        completed=completed,
+                    )
+                fl = ro_conn.execute("PRAGMA freelist_count").fetchone()
+                if fl is None or int(fl[0]) != 0:
+                    return self._fail_deletion(
+                        scope_attribute=scope_attribute,
+                        stage="verify",
+                        error_code="nonzero_freelist",
+                        diagnostic=f"freelist_count={fl[0] if fl else 'unknown'}",
+                        completed=completed,
+                    )
+            finally:
+                ro_conn.close()
+
+            if wal_path.exists() and wal_path.stat().st_size > 0:
+                return self._fail_deletion(
+                    scope_attribute=scope_attribute,
+                    stage="verify",
+                    error_code="unexpected_sidecar_artifact",
+                    diagnostic=f"Non-empty WAL sidecar remains ({wal_path.stat().st_size} bytes)",
+                    completed=completed,
+                )
+
+            completed.append("verify")
+        except Exception as exc:
+            return self._fail_deletion(
+                scope_attribute=scope_attribute,
+                stage="verify",
                 error_code=type(exc).__name__,
                 diagnostic=type(exc).__name__,
+                completed=completed,
             )
-        finally:
-            conn.close()
 
         if deleted_ids:
             for mid, attr in deleted_ids:
                 self._log_audit("profile_deleted", mid, attr)
         else:
             self._log_audit("profile_deleted", None, scope_attribute)
-        return DeletionResult(ok=True, deleted_count=len(deleted_ids))
+        return DeletionResult(
+            ok=True,
+            deleted_count=len(deleted_ids),
+            stages_completed=tuple(completed),
+        )
 
 
 # ==============================================================================
@@ -1276,6 +1505,16 @@ def build_confirmed_profile_system_message(store: ProfileStore) -> str | None:
     return rendered
 
 
+DELETION_STAGES: tuple[str, ...] = (
+    "secure_delete_pragma",
+    "transactional_delete",
+    "clear_buffers",
+    "wal_checkpoint",
+    "vacuum",
+    "verify",
+)
+
+
 @dataclass(frozen=True)
 class DeletionResult:
     ok: bool
@@ -1283,3 +1522,4 @@ class DeletionResult:
     failed_stage: str | None = None
     error_code: str | None = None
     diagnostic: str = ""
+    stages_completed: tuple[str, ...] = ()

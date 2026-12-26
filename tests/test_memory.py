@@ -736,3 +736,203 @@ def test_b7_2_explicit_vietnamese_confirmation_conflict_negative_invalid_interru
     assert "reply_style" not in restarted_store.get_confirmed_map()
     pending_after_restart = restarted_store.get_candidate("reply_style")
     assert pending_after_restart is not None and pending_after_restart.status == "candidate"
+
+
+# ==============================================================================
+# B7.4 — 6-Stage Deletion, Privacy Byte Verification, & Per-Stage Fault Injection
+# ==============================================================================
+
+
+def test_b7_4_verified_deletion_wipes_records_wal_freelist_and_canary_bytes(tmp_path: Path):
+    from agent.memory import DELETION_STAGES
+
+    assert DELETION_STAGES == (
+        "secure_delete_pragma",
+        "transactional_delete",
+        "clear_buffers",
+        "wal_checkpoint",
+        "vacuum",
+        "verify",
+    )
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    db_path = tmp_path / "runtime" / "profile.sqlite3"
+    audit_path = tmp_path / "runtime" / "audit.jsonl"
+    store = ProfileStore(db_path, workspace_root=ws, audit_logger=AuditLogger(audit_path))
+
+    canary_name = "NguyenQuangHuy_CanaryDelete_884422"
+    canary_folder = "thu_muc_bi_mat_773311"
+    canary_cand = "ngắn gọn"
+
+    c1 = store.create_candidate(
+        attribute="display_name",
+        value=canary_name,
+        evidence=f"Tên tôi là {canary_name}",
+        raw_direct_user_turn=f"Tên tôi là {canary_name}",
+    )
+    assert c1 is not None
+    store.confirm_candidate(c1.memory_id, explicit_affirmative=True)
+
+    c2 = store.create_candidate(
+        attribute="notes_folder",
+        value=canary_folder,
+        evidence=f"lưu ghi chú vào {canary_folder}",
+        raw_direct_user_turn=f"Hãy nhớ lưu ghi chú vào {canary_folder}",
+    )
+    assert c2 is not None
+    store.confirm_candidate(c2.memory_id, explicit_affirmative=True)
+
+    c3 = store.create_candidate(
+        attribute="reply_style",
+        value=canary_cand,
+        evidence="trả lời ngắn gọn",
+        raw_direct_user_turn="Từ giờ trả lời ngắn gọn",
+    )
+    assert c3 is not None
+    # Load runtime cache before deletion
+    assert len(store.get_confirmed()) == 2
+    assert len(store._cached_confirmed) == 2
+
+    # 1. Single-attribute deletion removes canary_name bytes while keeping canary_folder intact
+    res_single = store.delete_attribute("display_name")
+    assert res_single.ok is True
+    assert res_single.deleted_count == 1
+    assert res_single.stages_completed == DELETION_STAGES
+    assert "display_name" not in store._cached_confirmed
+    assert store.get_confirmed_map()["notes_folder"].value == canary_folder
+
+    for artifact in db_path.parent.glob("profile.sqlite3*"):
+        raw = artifact.read_bytes()
+        assert canary_name.encode("utf-8") not in raw
+        assert canary_name.encode("utf-16le") not in raw
+
+    # 2. Full-profile deletion removes all remaining confirmed + candidate rows and wipes bytes
+    res_all = store.delete_all_profile()
+    assert res_all.ok is True
+    assert res_all.deleted_count == 2
+    assert res_all.stages_completed == DELETION_STAGES
+    assert store._cached_confirmed == {}
+
+    with sqlite3.connect(f"file:{db_path.as_posix()}?mode=ro", uri=True) as ro_conn:
+        assert ro_conn.execute("SELECT COUNT(*) FROM profile").fetchone()[0] == 0
+        assert ro_conn.execute("PRAGMA freelist_count").fetchone()[0] == 0
+        assert ro_conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+
+    wal_path = Path(str(db_path) + "-wal")
+    journal_path = Path(str(db_path) + "-journal")
+    assert not journal_path.exists()
+    assert not wal_path.exists() or wal_path.stat().st_size == 0
+
+    for artifact in db_path.parent.glob("*"):
+        raw = artifact.read_bytes()
+        for secret in (canary_name, canary_folder):
+            assert secret.encode("utf-8") not in raw
+            assert secret.encode("utf-16le") not in raw
+
+
+def test_b7_4_failure_injection_across_all_six_deletion_stages_and_locked_db(tmp_path: Path):
+    ws = tmp_path / "ws"
+    ws.mkdir()
+
+    def _make_populated_store(sub: str) -> tuple[ProfileStore, Path]:
+        db_p = tmp_path / sub / "profile.sqlite3"
+        aud_p = tmp_path / sub / "audit.jsonl"
+        st = ProfileStore(db_p, workspace_root=ws, audit_logger=AuditLogger(aud_p), busy_timeout_ms=50)
+        cand = st.create_candidate(
+            attribute="display_name",
+            value="HuyStageTest",
+            evidence="Tên tôi là HuyStageTest",
+            raw_direct_user_turn="Tên tôi là HuyStageTest",
+        )
+        assert cand is not None
+        st.confirm_candidate(cand.memory_id, explicit_affirmative=True)
+        return st, db_p
+
+    # Stage 1 failure: secure_delete_pragma fails verification
+    s1, _ = _make_populated_store("s1")
+    r1 = s1.delete_all_profile(_stage_hook=lambda stage, conn: conn.execute("PRAGMA secure_delete = OFF") if stage == "after_secure_delete_set" else None)
+    assert r1.ok is False
+    assert r1.failed_stage == "secure_delete_pragma"
+    # Record untouched because transactional_delete never ran
+    assert len(s1.get_confirmed()) == 1
+
+    # Stage 2 failure: database locked exclusively by external writer during transactional_delete
+    s2, db2 = _make_populated_store("s2")
+    locker = sqlite3.connect(str(db2), timeout=0.05, isolation_level=None)
+    try:
+        locker.execute("BEGIN EXCLUSIVE")
+        r2 = s2.delete_all_profile()
+        assert r2.ok is False
+        assert r2.failed_stage == "transactional_delete"
+    finally:
+        locker.execute("ROLLBACK")
+        locker.close()
+    assert len(s2.get_confirmed()) == 1
+
+    # Stage 3 failure: clear_buffers raises unexpected error -> fails clearly, never restores deleted row
+    s3, _ = _make_populated_store("s3")
+
+    def _fail_buffers(stage: str, _conn) -> None:
+        if stage == "clear_buffers":
+            raise RuntimeError("buffer_clear_simulated_error")
+
+    r3 = s3.delete_all_profile(_stage_hook=_fail_buffers)
+    assert r3.ok is False
+    assert r3.failed_stage == "clear_buffers"
+    assert s3.get_confirmed() == []  # never silently restored
+
+    # Stage 4 failure: WAL checkpoint blocked (busy != 0) by concurrent open read snapshot
+    s4, db4 = _make_populated_store("s4")
+    reader = sqlite3.connect(str(db4), timeout=0.05, isolation_level=None)
+    try:
+        reader.execute("BEGIN")
+        # Hold shared read snapshot on WAL before deletion runs
+        assert reader.execute("SELECT COUNT(*) FROM profile").fetchone()[0] == 1
+        r4 = s4.delete_all_profile()
+        assert r4.ok is False
+        assert r4.failed_stage == "wal_checkpoint"
+    finally:
+        reader.execute("ROLLBACK")
+        reader.close()
+    assert s4.get_confirmed() == []  # never silently restored
+
+    # Stage 5 failure: VACUUM fails
+    s5, _ = _make_populated_store("s5")
+
+    def _fail_vacuum(stage: str, _conn) -> None:
+        if stage == "before_vacuum":
+            raise sqlite3.OperationalError("simulated_vacuum_disk_full")
+
+    r5 = s5.delete_all_profile(_stage_hook=_fail_vacuum)
+    assert r5.ok is False
+    assert r5.failed_stage == "vacuum"
+    assert s5.get_confirmed() == []
+
+    # Stage 6a failure: unexpected lingering sidecar artifact (-journal or non-empty -wal) detected
+    s6a, db6a = _make_populated_store("s6a")
+
+    def _plant_sidecar(stage: str, _conn) -> None:
+        if stage == "before_verify":
+            Path(str(db6a) + "-journal").write_bytes(b"UNEXPECTED_HOT_JOURNAL_ARTIFACT")
+
+    r6a = s6a.delete_all_profile(_stage_hook=_plant_sidecar)
+    assert r6a.ok is False
+    assert r6a.failed_stage == "verify"
+    assert "sidecar" in r6a.error_code or "artifact" in r6a.error_code or "journal" in r6a.diagnostic
+
+    # Stage 6b failure: verification detects remaining record
+    s6b, db6b = _make_populated_store("s6b")
+
+    def _plant_remaining_row(stage: str, _conn) -> None:
+        if stage == "before_verify":
+            with sqlite3.connect(str(db6b)) as c_ext:
+                c_ext.execute(
+                    "INSERT INTO profile VALUES ('m_rem','user','note_extension','.md','đuôi .md','user_turn','trusted','candidate','2026-12-26T00:00:00Z','2026-12-26T00:00:00Z')"
+                )
+                c_ext.commit()
+
+    r6b = s6b.delete_all_profile(_stage_hook=_plant_remaining_row)
+    assert r6b.ok is False
+    assert r6b.failed_stage == "verify"
+    assert "remaining" in r6b.error_code or "count" in r6b.diagnostic.lower()
