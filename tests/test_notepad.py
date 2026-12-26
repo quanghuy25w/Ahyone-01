@@ -632,3 +632,223 @@ def test_stage2_real_notepad_decoy_window_with_unsaved_text_is_never_read_change
 
     after_notepads = real_backend.list_notepad_processes()
     assert after_notepads == before_notepads
+
+
+@pytest.mark.parametrize("race_boundary", ["save_as_shortcut", "save_as_filename_edit"])
+def test_stage2_real_notepad_focus_race_never_affects_foreign_decoy(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    race_boundary: str,
+):
+    """Mandatory B6 security test: deterministic foreground steal to decoy right before Save As trigger & filename edit."""
+    import ctypes
+    from ctypes import wintypes
+    import time
+
+    import pywinauto.keyboard as pw_keyboard
+    import tools.notepad as notepad_mod
+
+    user32 = ctypes.windll.user32
+    real_backend = PywinautoUiaBackend()
+    before_notepads = real_backend.list_notepad_processes()
+
+    decoy_sentinel = (
+        "GHI_CHU_MOI_TIENG_VIET_CHUA_LUU_778899\r\n"
+        "Dòng 2: ă, â, đ, ê, ô, ơ, ư — BẢN NHÁP CÁ NHÂN KHÔNG ĐƯỢC MẤT!"
+    )
+    expected_decoy_bytes = decoy_sentinel.replace("\r\n", "\n").encode("utf-8")
+
+    decoy_pid: int | None = None
+    decoy_ctime: float | None = None
+    agent_session = NotepadSession(backend=real_backend, timeout_s=3.0)
+
+    ws = tmp_path / "ws_race"
+    ws.mkdir()
+    (ws / "nguon_co_san.txt").write_text("Nội dung tệp mở sẵn ban đầu", encoding="utf-8")
+
+    try:
+        # 1. Open real foreign decoy Notepad window containing unsaved Vietnamese text
+        decoy_pid, decoy_ctime = real_backend.spawn_notepad(None, 10.0)
+        decoy_hwnd = real_backend.wait_main_window(decoy_pid, 10.0)
+        real_backend.write_edit_text(decoy_pid, decoy_hwnd, decoy_sentinel)
+        decoy_win = real_backend._connect_main_window(decoy_pid, hwnd=decoy_hwnd)
+        initial_decoy_title = str(decoy_win.window_text())
+
+        assert (
+            real_backend.read_edit_text(decoy_pid, decoy_hwnd).replace("\r\n", "\n").encode("utf-8")
+            == expected_decoy_bytes
+        )
+        assert real_backend.list_child_dialogs(decoy_pid, decoy_hwnd) == []
+
+        # 2. Open separate Agent-owned Notepad process on an existing file (requires EN_CHANGE on Save As)
+        r_open = open_notepad(agent_session, ws, path="nguon_co_san.txt")
+        assert r_open.ok is True
+        assert agent_session.owned_pid is not None
+        assert agent_session.owned_pid != decoy_pid
+        assert agent_session.owned_hwnd != decoy_hwnd
+
+        agent_text = "Nội dung tiếng Việt của Agent lưu an toàn dưới focus race: ĐẠT 100%."
+        assert notepad_type(agent_session, agent_text).ok is True
+
+        race_triggered = {"count": 0}
+
+        def _force_decoy_foreground() -> None:
+            fg_hwnd = user32.GetForegroundWindow()
+            fg_tid = user32.GetWindowThreadProcessId(wintypes.HWND(fg_hwnd), None) if fg_hwnd else 0
+            cur_tid = ctypes.windll.kernel32.GetCurrentThreadId()
+            attached = False
+            if fg_tid and fg_tid != cur_tid:
+                attached = bool(user32.AttachThreadInput(cur_tid, fg_tid, True))
+            try:
+                user32.BringWindowToTop(wintypes.HWND(decoy_hwnd))
+                user32.SetForegroundWindow(wintypes.HWND(decoy_hwnd))
+            finally:
+                if attached:
+                    user32.AttachThreadInput(cur_tid, fg_tid, False)
+            try:
+                decoy_win.set_focus()
+            except Exception:
+                pass
+            deadline = time.monotonic() + 1.0
+            while time.monotonic() < deadline:
+                if int(user32.GetForegroundWindow()) == decoy_hwnd:
+                    break
+                time.sleep(0.02)
+            race_triggered["count"] += 1
+
+        # Hook A (catches legacy global SendInput right AFTER pywinauto completes set_focus()):
+        orig_send_keys = pw_keyboard.send_keys
+        global_send_keys_calls: list[str] = []
+
+        def _raced_send_keys(keys: str, *args: Any, **kwargs: Any) -> Any:
+            global_send_keys_calls.append(keys)
+            if race_boundary == "save_as_shortcut" and keys == "^+s":
+                _force_decoy_foreground()
+            elif race_boundary == "save_as_filename_edit" and keys != "^+s":
+                _force_decoy_foreground()
+            return orig_send_keys(keys, *args, **kwargs)
+
+        monkeypatch.setattr(pw_keyboard, "send_keys", _raced_send_keys)
+
+        # Hook B (also switches foreground to decoy at the exact same boundaries when SendInput is eliminated):
+        if race_boundary == "save_as_shortcut":
+            _force_decoy_foreground()
+        else:
+            orig_classify = notepad_mod._classify_dialog_controls
+            switched_on_dialog = {"done": False}
+
+            def _raced_classify(dlg: Any) -> dict[str, Any]:
+                info = orig_classify(dlg)
+                if info["kind"] == "save_as" and not switched_on_dialog["done"]:
+                    switched_on_dialog["done"] = True
+                    _force_decoy_foreground()
+                return info
+
+            monkeypatch.setattr(notepad_mod, "_classify_dialog_controls", _raced_classify)
+
+        # 3. Execute notepad_save_as under active focus race
+        r_save = notepad_save_as(agent_session, ws, "ket_qua_focus_race.txt", overwrite_approved=False)
+
+        # 4. Verify decoy was NEVER affected (check decoy first so RED exposes the exact decoy corruption!)
+        assert race_triggered["count"] >= 1
+        assert real_backend.is_process_alive(decoy_pid, decoy_ctime) is True
+        assert real_backend.list_owned_windows(decoy_pid) == [decoy_hwnd]
+
+        decoy_dialogs = real_backend.list_child_dialogs(decoy_pid, decoy_hwnd)
+        assert decoy_dialogs == [], (
+            f"VULNERABILITY REPRODUCED ({race_boundary}): foreign decoy Notepad opened modal dialog(s): {decoy_dialogs}"
+        )
+
+        live_decoy_bytes = (
+            real_backend.read_edit_text(decoy_pid, decoy_hwnd).replace("\r\n", "\n").encode("utf-8")
+        )
+        assert live_decoy_bytes == expected_decoy_bytes, (
+            f"VULNERABILITY REPRODUCED ({race_boundary}): foreign decoy unsaved Vietnamese text changed "
+            f"from {len(expected_decoy_bytes)} bytes to {len(live_decoy_bytes)} bytes ({live_decoy_bytes!r})"
+        )
+        assert str(decoy_win.window_text()) == initial_decoy_title
+
+        # 5. Verify Agent-owned Notepad saved the intended file and used ZERO global keyboard calls
+        assert global_send_keys_calls == []
+        assert r_save.ok is True, f"Agent Notepad failed to save file under focus race: {r_save}"
+        saved_path = ws / "ket_qua_focus_race.txt"
+        assert saved_path.is_file()
+        assert saved_path.read_bytes().decode("utf-8").replace("\r\n", "\n") == agent_text
+        assert (ws / "nguon_co_san.txt").read_text(encoding="utf-8") == "Nội dung tệp mở sẵn ban đầu"
+
+    finally:
+        agent_session.cleanup(allow_force_kill_unsaved=True)
+        if decoy_pid is not None and decoy_ctime is not None:
+            real_backend.terminate_process(decoy_pid, decoy_ctime)
+
+    assert real_backend.list_notepad_processes() == before_notepads
+
+
+def test_targeted_win32_helpers_enforce_hwnd_pid_ownership_and_ban_global_input():
+    """Verify tools/notepad.py contains zero global input calls and rejects stale or foreign-PID HWNDs."""
+    import ast
+    import tools.notepad as notepad_mod
+
+    notepad_py = Path(__file__).resolve().parent.parent / "tools" / "notepad.py"
+    tree = ast.parse(notepad_py.read_text(encoding="utf-8"), filename=notepad_py.name)
+
+    banned_attrs = {
+        "type_keys",
+        "send_keys",
+        "set_focus",
+        "set_edit_text",
+        "click",
+        "click_input",
+        "SendInput",
+        "keybd_event",
+        "mouse_event",
+    }
+    found_banned: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            if isinstance(node.func, ast.Attribute) and node.func.attr in banned_attrs:
+                found_banned.append(f"line {node.lineno}: .{node.func.attr}()")
+            elif isinstance(node.func, ast.Name) and node.func.id in banned_attrs:
+                found_banned.append(f"line {node.lineno}: {node.func.id}()")
+
+    assert found_banned == [], f"Global keyboard/mouse/focus calls remain in tools/notepad.py: {found_banned}"
+    assert hasattr(notepad_mod, "_verify_owned_hwnd")
+
+    # 1. Zero / stale invalid HWND must be rejected immediately
+    with pytest.raises(NotepadUiaError, match="Stale or invalid HWND"):
+        notepad_mod._verify_owned_hwnd(0, expected_pid=12345)
+    with pytest.raises(NotepadUiaError, match="Stale or invalid HWND"):
+        notepad_mod._verify_owned_hwnd(0x7FFFDEAD, expected_pid=12345)
+
+    # 2. Real foreign-PID HWND must be rejected by GetWindowThreadProcessId check
+    real_backend = PywinautoUiaBackend()
+    before = real_backend.list_notepad_processes()
+    p1 = c1 = p2 = c2 = None
+    try:
+        p1, c1 = real_backend.spawn_notepad(None, 10.0)
+        h1 = real_backend.wait_main_window(p1, 10.0)
+        p2, c2 = real_backend.spawn_notepad(None, 10.0)
+        h2 = real_backend.wait_main_window(p2, 10.0)
+
+        # Valid ownership + create_time passes
+        assert notepad_mod._verify_owned_hwnd(h1, expected_pid=p1, expected_create_time=c1) == h1
+
+        # Foreign HWND (h2 passed under expected_pid=p1) -> rejected!
+        with pytest.raises(NotepadUiaError, match="owned by pid"):
+            notepad_mod._verify_owned_hwnd(h2, expected_pid=p1, expected_create_time=c1)
+
+        # Session create_time mismatch (simulated PID reuse) -> rejected!
+        with pytest.raises(NotepadUiaError, match="create_time"):
+            notepad_mod._verify_owned_hwnd(h1, expected_pid=p1, expected_create_time=c1 + 50.0)
+
+        # Destroyed / stale HWND after process exit -> rejected!
+        real_backend.terminate_process(p2, c2)
+        p2 = None
+        with pytest.raises(NotepadUiaError, match="Stale or invalid HWND"):
+            notepad_mod._verify_owned_hwnd(h2, expected_pid=p1)
+    finally:
+        if p1 is not None and c1 is not None:
+            real_backend.terminate_process(p1, c1)
+        if p2 is not None and c2 is not None:
+            real_backend.terminate_process(p2, c2)
+    assert real_backend.list_notepad_processes() == before

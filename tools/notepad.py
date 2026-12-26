@@ -138,50 +138,187 @@ def _classify_dialog_controls(dlg: Any) -> dict[str, Any]:
     }
 
 
+_WM_SETTEXT = 0x000C
+_WM_CLOSE = 0x0010
+_WM_COMMAND = 0x0111
+_EM_SETSEL = 0x00B1
+_EM_REPLACESEL = 0x00C2
 _BM_CLICK = 0x00F5
+_MF_BYCOMMAND = 0x0000
+_MF_GRAYED = 0x0001
+_MF_DISABLED = 0x0002
+_NOTEPAD_CMD_SAVE_AS = 4
+
+if os.name == "nt":
+    _user32 = ctypes.windll.user32
+    _user32.IsWindow.argtypes = [wintypes.HWND]
+    _user32.IsWindow.restype = wintypes.BOOL
+    _user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    _user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+    _user32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    _user32.SendMessageW.restype = wintypes.LPARAM
+    _user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    _user32.PostMessageW.restype = wintypes.BOOL
+    _user32.GetMenu.argtypes = [wintypes.HWND]
+    _user32.GetMenu.restype = wintypes.HMENU
+    _user32.GetSubMenu.argtypes = [wintypes.HMENU, ctypes.c_int]
+    _user32.GetSubMenu.restype = wintypes.HMENU
+    _user32.GetMenuItemCount.argtypes = [wintypes.HMENU]
+    _user32.GetMenuItemCount.restype = ctypes.c_int
+    _user32.GetMenuItemID.argtypes = [wintypes.HMENU, ctypes.c_int]
+    _user32.GetMenuItemID.restype = wintypes.UINT
+    _user32.GetMenuState.argtypes = [wintypes.HMENU, wintypes.UINT, wintypes.UINT]
+    _user32.GetMenuState.restype = wintypes.UINT
+else:
+    _user32 = None
 
 
-def _click_owned_button(btn: Any, expected_pid: int) -> None:
-    """Click a dialog Button strictly belonging to expected_pid via async Win32 BM_CLICK (no mouse move, no modal deadlock)."""
-    hwnd = int(getattr(btn, "handle", 0) or 0)
-    if hwnd and os.name == "nt":
-        owner_pid = wintypes.DWORD(0)
-        ctypes.windll.user32.GetWindowThreadProcessId(wintypes.HWND(hwnd), ctypes.byref(owner_pid))
-        if int(owner_pid.value) != int(expected_pid):
+def _verify_owned_hwnd(
+    hwnd: int,
+    expected_pid: int,
+    expected_create_time: float | None = None,
+) -> int:
+    """Validate that hwnd is a live Win32 window belonging strictly to the Agent-owned Notepad PID/session."""
+    if _user32 is None:
+        raise NotepadUiaError("Win32 HWND operations require Windows")
+    if not isinstance(hwnd, int) or hwnd <= 0 or not _user32.IsWindow(wintypes.HWND(hwnd)):
+        raise NotepadUiaError(f"Stale or invalid HWND: {hwnd}")
+
+    owner_pid = wintypes.DWORD(0)
+    tid = _user32.GetWindowThreadProcessId(wintypes.HWND(hwnd), ctypes.byref(owner_pid))
+    if not tid or not _user32.IsWindow(wintypes.HWND(hwnd)):
+        raise NotepadUiaError(f"Stale or invalid HWND: {hwnd}")
+    if int(owner_pid.value) != int(expected_pid):
+        raise NotepadUiaError(
+            f"Refusing HWND {hwnd} owned by pid={owner_pid.value} (expected pid={expected_pid})"
+        )
+
+    try:
+        proc = psutil.Process(expected_pid)
+        if not proc.is_running() or proc.status() == psutil.STATUS_ZOMBIE:
+            raise NotepadUiaError(f"Process pid={expected_pid} is no longer running")
+        if (proc.name() or "").casefold() != "notepad.exe":
+            raise NotepadUiaError(f"Process pid={expected_pid} is not notepad.exe")
+        if expected_create_time is not None and (
+            round(float(proc.create_time()), 3) != round(float(expected_create_time), 3)
+        ):
             raise NotepadUiaError(
-                f"Refusing to click button hwnd={hwnd} owned by foreign pid={owner_pid.value} (expected {expected_pid})"
+                f"Process pid={expected_pid} create_time mismatch during HWND verification"
             )
-        if ctypes.windll.user32.PostMessageW(wintypes.HWND(hwnd), _BM_CLICK, 0, 0):
-            return
-    if hasattr(btn, "invoke"):
-        btn.invoke()
-    else:
-        btn.click()
+    except (psutil.NoSuchProcess, psutil.ZombieProcess) as exc:
+        raise NotepadUiaError(f"Process pid={expected_pid} exited during HWND verification") from exc
+    except psutil.AccessDenied as exc:
+        raise NotepadUiaError(f"Access denied verifying pid={expected_pid}: {exc}") from exc
+
+    if not _user32.IsWindow(wintypes.HWND(hwnd)):
+        raise NotepadUiaError(f"Stale or invalid HWND: {hwnd}")
+    return int(hwnd)
 
 
-def _set_save_as_filename(edit_ctrl: Any, target_path: Path) -> None:
-    """Set Unicode path in Common Item Dialog Edit 1001 and fire EN_CHANGE even when a file was pre-selected."""
+def _resolve_save_as_command_id(
+    main_hwnd: int,
+    expected_pid: int,
+    expected_create_time: float | None = None,
+) -> int:
+    """Resolve and validate the Win32 File > Save As menu command ID directly from owned_hwnd."""
+    verified_hwnd = _verify_owned_hwnd(main_hwnd, expected_pid, expected_create_time)
+    hmenu = _user32.GetMenu(wintypes.HWND(verified_hwnd))
+    if not hmenu:
+        raise NotepadUiaError(f"Owned Notepad window hwnd={verified_hwnd} has no Win32 menu bar")
+    file_menu = _user32.GetSubMenu(wintypes.HMENU(hmenu), 0)
+    if not file_menu:
+        raise NotepadUiaError(f"Owned Notepad window hwnd={verified_hwnd} has no File submenu")
+
+    item_count = int(_user32.GetMenuItemCount(wintypes.HMENU(file_menu)))
+    found_cmd = False
+    for idx in range(max(0, item_count)):
+        if int(_user32.GetMenuItemID(wintypes.HMENU(file_menu), idx)) == _NOTEPAD_CMD_SAVE_AS:
+            found_cmd = True
+            break
+    if not found_cmd:
+        raise NotepadUiaError("File > Save As command ID not found in owned Notepad menu")
+
+    state = int(_user32.GetMenuState(wintypes.HMENU(file_menu), _NOTEPAD_CMD_SAVE_AS, _MF_BYCOMMAND))
+    if state == 0xFFFFFFFF or (state & (_MF_DISABLED | _MF_GRAYED)):
+        raise NotepadUiaError("File > Save As menu command is unavailable or disabled")
+    return _NOTEPAD_CMD_SAVE_AS
+
+
+def _trigger_save_as_command(
+    main_hwnd: int,
+    expected_pid: int,
+    expected_create_time: float | None = None,
+) -> None:
+    """Open Save As via targeted WM_COMMAND on the verified Notepad HWND (zero global keyboard input)."""
+    cmd_id = _resolve_save_as_command_id(main_hwnd, expected_pid, expected_create_time)
+    verified_hwnd = _verify_owned_hwnd(main_hwnd, expected_pid, expected_create_time)
+    if not _user32.PostMessageW(wintypes.HWND(verified_hwnd), _WM_COMMAND, cmd_id & 0xFFFF, 0):
+        raise NotepadUiaError(f"PostMessageW(WM_COMMAND, SaveAs) failed for hwnd={verified_hwnd}")
+
+
+def _click_owned_button(
+    btn: Any,
+    expected_pid: int,
+    expected_create_time: float | None = None,
+) -> None:
+    """Click a dialog Button strictly belonging to expected_pid via async Win32 BM_CLICK (no mouse/keyboard fallback)."""
+    btn_hwnd = _verify_owned_hwnd(
+        int(getattr(btn, "handle", 0) or 0),
+        expected_pid,
+        expected_create_time,
+    )
+    if not _user32.PostMessageW(wintypes.HWND(btn_hwnd), _BM_CLICK, 0, 0):
+        raise NotepadUiaError(f"PostMessageW(BM_CLICK) failed for button hwnd={btn_hwnd}")
+
+
+def _set_save_as_filename(
+    edit_ctrl: Any,
+    target_path: Path,
+    expected_pid: int,
+    expected_create_time: float | None = None,
+) -> None:
+    """Set Unicode path in Common Item Dialog Edit 1001 via targeted EM_SETSEL + EM_REPLACESEL (fires EN_CHANGE, zero global keys)."""
+    edit_hwnd = _verify_owned_hwnd(
+        int(getattr(edit_ctrl, "handle", 0) or 0),
+        expected_pid,
+        expected_create_time,
+    )
     path_str = str(target_path)
-    edit_ctrl.set_focus()
-    edit_ctrl.type_keys("^a{BACKSPACE}")
-    _set_uia_text(edit_ctrl, path_str)
-    edit_ctrl.type_keys("{END}x{BACKSPACE}")
+    _user32.SendMessageW(wintypes.HWND(edit_hwnd), _EM_SETSEL, 0, -1)
+    path_buf = ctypes.create_unicode_buffer(path_str)
+    _user32.SendMessageW(wintypes.HWND(edit_hwnd), _EM_REPLACESEL, 1, ctypes.addressof(path_buf))
+
+    _verify_owned_hwnd(edit_hwnd, expected_pid, expected_create_time)
     live = _read_uia_text(edit_ctrl)
     if live != path_str:
         raise NotepadUiaError(
-            f"Save As filename Edit 1001 mismatch after EN_CHANGE update: {live!r} != {path_str!r}"
+            f"Save As filename Edit 1001 mismatch after EM_REPLACESEL update: {live!r} != {path_str!r}"
         )
 
 
-def _set_uia_text(ctrl: Any, text: str) -> None:
-    try:
-        iface = getattr(ctrl, "iface_value", None)
-        if iface is not None:
+def _set_owned_edit_text(
+    ctrl: Any,
+    text: str,
+    expected_pid: int,
+    expected_create_time: float | None = None,
+) -> None:
+    edit_hwnd = _verify_owned_hwnd(
+        int(getattr(ctrl, "handle", 0) or 0),
+        expected_pid,
+        expected_create_time,
+    )
+    iface = getattr(ctrl, "iface_value", None)
+    if iface is not None:
+        try:
             iface.SetValue(text)
             return
-    except Exception:
-        pass
-    ctrl.set_edit_text(text)
+        except Exception:
+            pass
+    _verify_owned_hwnd(edit_hwnd, expected_pid, expected_create_time)
+    text_buf = ctypes.create_unicode_buffer(text)
+    if not _user32.SendMessageW(wintypes.HWND(edit_hwnd), _WM_SETTEXT, 0, ctypes.addressof(text_buf)):
+        if text != "":
+            raise NotepadUiaError(f"WM_SETTEXT failed for owned Edit hwnd={edit_hwnd}")
 
 
 def _read_uia_text(ctrl: Any) -> str:
@@ -296,7 +433,22 @@ class PywinautoUiaBackend:
                 return ctrl
         raise NotepadUiaError("Could not locate Edit/Document control in Notepad window")
 
+    def _require_notepad_ctime(self, pid: int) -> float:
+        try:
+            proc = psutil.Process(pid)
+            if not proc.is_running() or proc.status() == psutil.STATUS_ZOMBIE:
+                raise NotepadUiaError(f"Notepad pid={pid} is not running")
+            if (proc.name() or "").casefold() != "notepad.exe":
+                raise NotepadUiaError(f"Process pid={pid} is not notepad.exe")
+            return round(float(proc.create_time()), 3)
+        except (psutil.NoSuchProcess, psutil.ZombieProcess) as exc:
+            raise NotepadUiaError(f"Notepad pid={pid} no longer exists") from exc
+        except psutil.Error as exc:
+            raise NotepadUiaError(f"Failed querying Notepad pid={pid}: {exc}") from exc
+
     def count_tabs(self, pid: int, hwnd: int) -> int:
+        ctime = self._require_notepad_ctime(pid)
+        _verify_owned_hwnd(hwnd, pid, ctime)
         win = self._connect_main_window(pid, hwnd=hwnd)
         try:
             return len(list(win.descendants(control_type="TabItem")))
@@ -304,18 +456,25 @@ class PywinautoUiaBackend:
             raise NotepadUiaError(f"Failed counting TabItem controls: {exc}") from exc
 
     def read_edit_text(self, pid: int, hwnd: int) -> str:
+        ctime = self._require_notepad_ctime(pid)
+        _verify_owned_hwnd(hwnd, pid, ctime)
         win = self._connect_main_window(pid, hwnd=hwnd)
         edit = self._find_edit_ctrl(win)
+        _verify_owned_hwnd(int(getattr(edit, "handle", 0) or 0), pid, ctime)
         try:
             return _read_uia_text(edit)
         except Exception as exc:
             raise NotepadUiaError(f"Failed reading Edit control text via UIA: {exc}") from exc
 
     def write_edit_text(self, pid: int, hwnd: int, text: str) -> None:
+        ctime = self._require_notepad_ctime(pid)
+        _verify_owned_hwnd(hwnd, pid, ctime)
         win = self._connect_main_window(pid, hwnd=hwnd)
         edit = self._find_edit_ctrl(win)
         try:
-            _set_uia_text(edit, text)
+            _set_owned_edit_text(edit, text, pid, ctime)
+        except NotepadError:
+            raise
         except Exception as exc:
             raise NotepadUiaError(f"Failed writing Edit control text via UIA: {exc}") from exc
 
@@ -353,12 +512,10 @@ class PywinautoUiaBackend:
         overwrite_approved: bool,
         timeout_s: float,
     ) -> None:
+        ctime = self._require_notepad_ctime(pid)
+        _verify_owned_hwnd(hwnd, pid, ctime)
         win = self._connect_main_window(pid, hwnd=hwnd)
-        try:
-            win.set_focus()
-            win.type_keys("^+s")
-        except Exception as exc:
-            raise NotepadUiaError(f"Failed triggering Save As shortcut: {exc}") from exc
+        _trigger_save_as_command(hwnd, pid, ctime)
 
         deadline = time.monotonic() + timeout_s
         save_info: dict[str, Any] | None = None
@@ -366,6 +523,8 @@ class PywinautoUiaBackend:
             dlgs = self._raw_child_dialogs(pid, win)
             if dlgs:
                 info = _classify_dialog_controls(dlgs[0])
+                if info["hwnd"]:
+                    _verify_owned_hwnd(info["hwnd"], pid, ctime)
                 if info["kind"] == "save_as":
                     save_info = info
                     break
@@ -378,9 +537,11 @@ class PywinautoUiaBackend:
             raise NotepadTimeoutError(f"Timed out ({timeout_s}s) waiting for Save As dialog")
 
         try:
-            _set_save_as_filename(save_info["filename_edit"], target_path)
+            _set_save_as_filename(save_info["filename_edit"], target_path, pid, ctime)
             time.sleep(0.25)
-            _click_owned_button(save_info["save_btn"], pid)
+            _click_owned_button(save_info["save_btn"], pid, ctime)
+        except NotepadError:
+            raise
         except Exception as exc:
             raise NotepadUiaError(f"Failed interacting with Save As controls: {exc}") from exc
 
@@ -406,9 +567,11 @@ class PywinautoUiaBackend:
                 candidates = nested if nested else [dlg]
                 for cand in candidates:
                     c_info = _classify_dialog_controls(cand)
+                    if c_info["hwnd"]:
+                        _verify_owned_hwnd(c_info["hwnd"], pid, ctime)
                     if c_info["kind"] == "confirm_overwrite":
                         if overwrite_approved:
-                            _click_owned_button(c_info["yes_btn"], pid)
+                            _click_owned_button(c_info["yes_btn"], pid, ctime)
                             time.sleep(0.25)
                             ok_ticks = 0
                             while time.monotonic() <= post_deadline:
@@ -422,7 +585,7 @@ class PywinautoUiaBackend:
                             raise NotepadTimeoutError("Timed out after confirming overwrite in Save As")
 
                         # Overwrite NOT approved -> press No, then cancel Save As and wait for clean return
-                        _click_owned_button(c_info["no_btn"], pid)
+                        _click_owned_button(c_info["no_btn"], pid, ctime)
                         time.sleep(0.25)
                         cancel_deadline = min(post_deadline, time.monotonic() + 4.0)
                         while time.monotonic() <= cancel_deadline:
@@ -431,8 +594,10 @@ class PywinautoUiaBackend:
                                 break
                             for rem in rem_dlgs:
                                 r_info = _classify_dialog_controls(rem)
+                                if r_info["hwnd"]:
+                                    _verify_owned_hwnd(r_info["hwnd"], pid, ctime)
                                 if r_info["kind"] == "save_as" and r_info.get("cancel_btn") is not None:
-                                    _click_owned_button(r_info["cancel_btn"], pid)
+                                    _click_owned_button(r_info["cancel_btn"], pid, ctime)
                             time.sleep(0.2)
                         raise NotepadOverwriteNotApprovedError(
                             f"Target file already exists and overwrite was not approved: {target_path.name}"
@@ -446,17 +611,14 @@ class PywinautoUiaBackend:
         raise NotepadTimeoutError(f"Timed out ({timeout_s}s) waiting for Save As dialog to close")
 
     def close_window(self, pid: int, hwnd: int, timeout_s: float) -> None:
-        win = self._connect_main_window(pid, hwnd=hwnd)
-        try:
-            win.close()
-        except Exception as exc:
-            raise NotepadUiaError(f"Failed closing Notepad window: {exc}") from exc
+        ctime = self._require_notepad_ctime(pid)
+        verified_hwnd = _verify_owned_hwnd(hwnd, pid, ctime)
+        if not _user32.PostMessageW(wintypes.HWND(verified_hwnd), _WM_CLOSE, 0, 0):
+            raise NotepadUiaError(f"PostMessageW(WM_CLOSE) failed for Notepad hwnd={verified_hwnd}")
 
         deadline = time.monotonic() + timeout_s
         while time.monotonic() <= deadline:
-            if not self.is_process_alive(pid, self._safe_ctime(pid)):
-                return
-            if not psutil.pid_exists(pid):
+            if not self.is_process_alive(pid, ctime):
                 return
             time.sleep(0.15)
         raise NotepadTimeoutError(f"Timed out ({timeout_s}s) waiting for Notepad pid={pid} to exit")

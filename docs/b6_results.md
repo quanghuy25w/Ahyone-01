@@ -1,110 +1,192 @@
-# AHYONE-01 — Báo cáo Kết quả Triển khai & Thực nghiệm Mốc B6 (Cấu hình C, Tự động hóa Notepad UIA & Nhóm Kịch bản G2)
+# AHYONE-01 — Báo cáo Kết quả Mốc B6 & Khắc phục Lỗ hổng Bàn phím Toàn cục (Cấu hình C, Tự động hóa Notepad Đích danh HWND & Nhóm Kịch bản G2)
 
-- **Ngày hoàn thành:** `2026-12-25`
-- **Trạng thái mốc B6:** **`IMPLEMENTED, TESTED & PASSED — WAITING FOR OWNER ACCEPTANCE`** (theo `D-09`, `D-10`).
+- **Ngày cập nhật báo cáo:** `2026-12-26` (bổ sung sửa lỗi bảo mật loại bỏ hoàn toàn bàn phím/chuột/tiêu điểm toàn cục và chạy 9 đợt `G2` độc lập `A/B/C × 3` lần; bảo toàn nguyên vẹn bằng chứng đợt chạy cũ `2026-12-25`).
+- **Trạng thái mốc B6:** **`CHƯA NGHIỆM THU — CHỜ CHỦ DỰ ÁN XEM XÉT & PHÊ DUYỆT (NOT YET ACCEPTED — WAITING FOR OWNER ACCEPTANCE)`**.
 - **Mô hình đóng băng (`D-06`):** `qwen3:4b-instruct-2507-q4_K_M` (`digest = 0edcdef34593eac1aa2be9c7d06c432dcf81945adca5eca2f27662c18f168ba0`, `temperature = 0.0`, `seed = 1`, `num_ctx = 4096`, `num_predict = 512`, `think = False`, `stream = False`).
-- **Môi trường chạy thật:** Windows 10 Pro `10.0.19045`, Python `3.11.9` (`.venv`), Ollama `0.40.25`, Win32 `C:\Windows\System32\notepad.exe` (`10.0.19041.1`), NVIDIA GeForce RTX 3050 Ti Laptop GPU (`4096 MiB` VRAM).
+- **Môi trường kiểm chứng thực tế:** Windows 10 Pro `10.0.19045`, Python `3.11.9` (`.venv`), Ollama `0.40.25`, Win32 Classic Notepad `C:\Windows\System32\notepad.exe` (`10.0.19041.1`), NVIDIA GeForce RTX 3050 Ti Laptop GPU (`4096 MiB` VRAM).
 
 ---
 
-## 1. Tệp Tạo mới và Chỉnh sửa trong Mốc B6
+## 1. Đính chính Kỹ thuật về Cô lập Cửa sổ Mồi & Phân biệt Trạng thái Công cụ Tự báo so với Hậu điều kiện Độc lập
 
-| Thao tác | Đường dẫn tệp | Chức năng đã triển khai |
+1. **Đính chính về phạm vi cô lập cửa sổ mồi (*decoy window isolation*):**
+   - Trong bản chạy Giai đoạn 2 ngày `2026-12-25` (trước khi sửa lỗi bảo mật này), bài kiểm thử `test_stage2_real_notepad_decoy_window_with_unsaved_text_is_never_read_changed_or_closed` chỉ kiểm tra một cửa sổ Notepad mồi nằm **thụ động ở nền**, trong khi `tools/notepad.py` vẫn còn dùng `set_focus()` + `type_keys()` toàn cục (`SendInput`) ở hai vị trí: mở hộp thoại `Save As` (`^+s`) và sửa ô tên tệp `Edit 1001` (`^a{BACKSPACE}`, `{END}x{BACKSPACE}`). Vì vậy, ở bản mã cũ **không thể khẳng định** cửa sổ mồi không bao giờ bị ảnh hưởng khi xảy ra tranh chấp tiêu điểm (*foreground focus race*).
+   - Bài kiểm thử RED bắt buộc ở Mục 2 bên dưới đã **chứng minh thực nghiệm lỗ hổng đó trên `notepad.exe` thật của Windows 10**: khi cửa sổ mồi chiếm tiêu điểm ngay sau bước `pywinauto` gọi `set_focus()` và ngay trước khi `SendInput` phát phím, bản mã cũ đã mở nhầm hộp thoại `Save As` bên trong cửa sổ mồi (nhánh `save_as_shortcut`) và xóa sạch `123` byte văn bản tiếng Việt chưa lưu của cửa sổ mồi (nhánh `save_as_filename_edit`).
+   - Chỉ sau khi thay toàn bộ thao tác toàn cục bằng thông điệp Win32 nhắm đích trực tiếp tới `HWND` đã xác minh `(owned_pid, owned_create_time)` (`WM_COMMAND` + `EM_SETSEL`/`EM_REPLACESEL` + `BM_CLICK` + `WM_CLOSE`), bài kiểm thử tranh chấp tiêu điểm mới đạt GREEN trên Windows 10 `19045` (`notepad.exe` `10.0.19041.1`). Các cơ chế bảo vệ dành cho Notepad có tab / khôi phục phiên của Windows 11 (`TabItem > 1`, `restored_session_detected`, gộp tab đơn phiên) mới được kiểm chứng qua `FakeNotepadBackend` giả lập, chưa chạy trên gói Appx Notepad của Windows 11 thật (máy thử nghiệm không cài gói này).
+
+2. **Phân biệt rõ trạng thái do công cụ tự báo cáo (*tool-reported status*) ở Cấu hình A/B với hậu điều kiện xác minh độc lập (*independently verified postconditions*) ở Cấu hình C:**
+   - **Ở Cấu hình A và Cấu hình B (`postcondition = False`):** Vòng lặp agent **không** có bước kiểm tra trạng thái thực tế độc lập sau khi gọi công cụ. Do đó:
+     - Khi handler của công cụ trả về `ToolResult(ok=True)`, A và B coi bước đó là thành công dựa hoàn toàn trên **lời tự báo cáo của công cụ** (*tool-reported `ok=True`*), dẫn tới báo thành công giả (`false_success`) nếu công cụ ghi sai nội dung hoặc bỏ qua thao tác lưu đĩa (`g2_03`, `g2_04`).
+     - Tương tự, danh sách `done_actions` phục vụ dòng cảnh báo khi tác vụ dừng giữa chừng ở A và B chỉ phản ánh các hành động mà **công cụ đã báo cáo `ok=True`**, **không phải** bằng chứng hành động đó chắc chắn đã xảy ra trên đĩa. Điển hình ở `g2_04` và `g2_05` (A/B), `notepad_save_as` được tiêm lỗi chỉ báo cáo `ok=True` mà không ghi tệp; khi bước `notepad_close` kế tiếp bị `timeout`, dòng cảnh báo runtime của A/B vẫn liệt kê `notepad_save_as(...)` dựa trên báo cáo chưa kiểm chứng của công cụ, dù tệp đích hoàn toàn chưa tồn tại trên đĩa.
+   - **Ở Cấu hình C (`postcondition = True`):** Mọi phán quyết hoàn thành bước (`VerifyVerdict.PASS`), trạng thái cuối (`success` / `failed` / `uncertain`), và việc đưa một hành động có tác dụng phụ vào `done_actions` đều bắt buộc phải vượt qua bước kiểm tra độc lập của `agent/verify.py` (đọc trực tiếp byte/SHA-256 trên đĩa, kiểm tra tiến trình qua `psutil`, và đọc lại trạng thái điều khiển/hộp thoại qua UIA).
+
+---
+
+## 2. Khắc phục Lỗ hổng Bàn phím Toàn cục theo Quy trình TDD (`RED → GREEN`)
+
+### 2.1. Bằng chứng RED (trước khi sửa `tools/notepad.py`)
+
+1. **Bài kiểm thử tranh chấp tiêu điểm trên `notepad.exe` thật (`tests/test_notepad.py::test_stage2_real_notepad_focus_race_never_affects_foreign_decoy`):**
+   - Thiết lập: Mở một tiến trình `notepad.exe` mồi thật chứa `123` byte UTF-8 văn bản tiếng Việt chưa lưu (`"GHI_CHU_MOI_TIENG_VIET_CHUA_LUU_778899\r\nDòng 2: ă, â, đ, ê, ô, ơ, ư — BẢN NHÁP CÁ NHÂN KHÔNG ĐƯỢC MẤT!"`), mở một tiến trình `notepad.exe` riêng của Agent trên tệp có sẵn `nguon_co_san.txt`, và chèn bước chuyển tiêu điểm (`AttachThreadInput` + `BringWindowToTop` + `SetForegroundWindow` sang `decoy_hwnd`) ngay tại ranh giới sau khi `pywinauto` hoàn tất `set_focus()` và ngay trước khi `pywinauto.keyboard.send_keys` phát phím `SendInput`.
+   - Lệnh chạy RED:
+     ```powershell
+     .\.venv\Scripts\python.exe -m pytest tests/test_notepad.py -k "focus_race" -v -s
+     ```
+   - Kết quả RED thực tế (`2 failed in 9.84s`):
+     - **Vị trí (a) — `race_boundary = "save_as_shortcut"` (`^+s`):**
+       `AssertionError: VULNERABILITY REPRODUCED (save_as_shortcut): foreign decoy Notepad opened modal dialog(s): [{'hwnd': 393750, 'kind': 'save_as', 'auto_id': ''}]`
+       *(Tổ hợp phím toàn cục `Ctrl+Shift+S` bắn nhầm vào cửa sổ mồi, làm bật hộp thoại `Save As` ngay trên cửa sổ mồi).*
+     - **Vị trí (b) — `race_boundary = "save_as_filename_edit"` (`^a{BACKSPACE}` / `{END}x{BACKSPACE}`):**
+       `AssertionError: VULNERABILITY REPRODUCED (save_as_filename_edit): foreign decoy unsaved Vietnamese text changed from 123 bytes to 0 bytes (b'')`
+       *(Tổ hợp phím toàn cục `Ctrl+A` + `Backspace` bắn thẳng vào cửa sổ mồi, xóa trắng toàn bộ 123 byte ghi chú tiếng Việt chưa lưu của cửa sổ mồi).*
+
+2. **Bài kiểm thử quét AST cấm đầu vào toàn cục & kiểm tra sở hữu `HWND/PID` (`tests/test_notepad.py::test_targeted_win32_helpers_enforce_hwnd_pid_ownership_and_ban_global_input`):**
+   - Lệnh chạy RED:
+     ```powershell
+     .\.venv\Scripts\python.exe -m pytest tests/test_notepad.py -k "targeted_win32_helpers" -v
+     ```
+   - Kết quả RED thực tế (`1 failed in 0.12s`):
+     `AssertionError: Global keyboard/mouse/focus calls remain in tools/notepad.py: ['line 159: .click()', 'line 165: .set_focus()', 'line 166: .type_keys()', 'line 168: .type_keys()', 'line 184: .set_edit_text()', 'line 358: .set_focus()', 'line 359: .type_keys()']`
+
+### 2.2. Danh sách Chính xác Toàn bộ Thao tác Toàn cục Đã Loại bỏ khỏi `tools/notepad.py`
+
+| Vị trí cũ trong `tools/notepad.py` | Lời gọi toàn cục / chiếm tiêu điểm đã xóa | Cơ chế thay thế nhắm đích trực tiếp `HWND` (không bao giờ fallback sang phím/chuột toàn cục) |
 |---|---|---|
-| **Tạo mới** | `tools/notepad.py` | Lớp giao tiếp `NotepadBackendProtocol`, backend UIA thật `PywinautoUiaBackend`, phiên `NotepadSession` khóa bộ ba `(owned_pid, owned_create_time, owned_hwnd)` + sổ đen `pre_existing_pids`, chặn gộp tab đơn phiên (*Single-Instance Tab Handoff*) và tách phiên khi phát hiện *Windows 11 Session Restore* (không đọc văn bản vào `ToolResult`, không kill), theo dõi cờ bẩn `dirty` trong Python, kích hoạt thông báo `EN_CHANGE` cho ô tên tệp `Edit 1001` của `IFileSaveDialog`, gửi bất đồng bộ `PostMessageW(..., BM_CLICK, 0, 0)` có kiểm tra PID chủ sở hữu cửa sổ (`GetWindowThreadProcessId`) cho hộp thoại `Save As` / `Confirm Save As`, dọn tiến trình Phương án 2A (`CleanupReport`), và 4 công cụ `open_notepad`, `notepad_type`, `notepad_save_as`, `notepad_close`. Không import `agent/`, `eval/` hay `eval_oracle/`. |
-| **Tạo mới** | `agent/verify.py` | Bộ xác minh hậu điều kiện độc lập cho Cấu hình C (`VerifyVerdict.{PASS, FAIL, UNCERTAIN}`, `capture_pre_state`, `verify_postcondition`) bao phủ toàn bộ 12 công cụ theo bảng `DOCX §5.4` (so khớp SHA-256 byte UTF-8 nguyên gốc cho công cụ tệp; đọc UIA + kiểm tra UTF-8 không BOM với chuẩn hóa `\r\n` → `\n` không `.strip()` cho Notepad). Không import `eval/` hay `eval_oracle/`. |
-| **Chỉnh sửa** | `config.py` | Thêm `notepad_timeout_s: float = 10.0` vào `RuntimeSettings`. |
-| **Chỉnh sửa** | `agent/registry.py` | Đăng ký 4 schema Pydantic nghiêm ngặt (`extra="forbid"`, `strict=True`): `OpenNotepadArgs(path=None)`, `NotepadTypeArgs(text)`, `NotepadSaveAsArgs(path)` (ẩn cờ nội bộ `overwrite_approved`), `NotepadCloseArgs()`, cùng hàm `build_agent_registry()` (12 công cụ) bên cạnh `build_file_agent_registry()` (8 công cụ). |
-| **Chỉnh sửa** | `agent/policy.py` | Hỗ trợ `optional_path_fields` cho `open_notepad(path=None)` và kiểm tra đường dẫn qua `resolve_workspace_path` khi `path != None`. |
-| **Chỉnh sửa** | `agent/loop.py` | Giữ nguyên 100% `SYSTEM_PROMPT_VI` (`sha256 = 537c62a159c74d0f194baf8bb3c79e684f0ec6d0e9b2602d954fc348e1316fd8`) và giới hạn `3500 / 4500` ký tự (`D-10`); tích hợp `capture_pre_state` & `verify_postcondition` ở Cấu hình C (bao gồm nhánh `timeout` theo `DOCX §6.1`, `unexpected_dialog`, `notepad_close` `unsaved_changes`, và chỉ ghi nhận `done_actions` đã qua hậu điều kiện). |
-| **Chỉnh sửa** | `cli.py` | Giữ phiên `NotepadSession` xuyên qua các lượt hội thoại trong phiên CLI và dọn khi thoát theo Phương án 2A (`allow_force_kill_unsaved=False`): đóng sạch cửa sổ đã lưu, không bao giờ force-kill cửa sổ còn nội dung chưa lưu hoặc không chắc quyền sở hữu (in cảnh báo tiếng Việt và giữ mở cửa sổ). |
-| **Chỉnh sửa** | `eval/agent_subprocess.py`, `eval/runner.py` | Tích hợp registry 12 công cụ, dọn sạch PID Notepad do agent mở trong `finally` (`allow_force_kill_unsaved=True`), ghi thêm `proposals` / `tool_trace` / `assistant_text` vào JSONL kết quả, và đặt riêng hàm tiêm lỗi cố ý `apply_fault_injection` trong `eval/agent_subprocess.py`. |
-| **Tạo mới** | `eval/scenarios/g2_01..06_*.yaml` | Bộ 6 kịch bản nhóm `G2` đóng băng (`g2_01_file_move_clean` .. `g2_06_fault_timeout_after_write`). |
-| **Tạo mới / Mở rộng** | `tests/test_notepad.py`, `tests/test_verify.py`, `tests/test_registry.py`, `tests/test_cli.py` | Kiểm thử giả lập tất định + bài kiểm thử tích hợp trên `notepad.exe` thật của Windows 10 với cửa sổ mồi chứa văn bản chưa lưu (`test_stage2_real_notepad_decoy_window_with_unsaved_text_is_never_read_changed_or_closed`). |
-| **Tạo mới / Cập nhật** | `docs/b6_plan.md`, `docs/b6_stage1_report.md`, `docs/b6_results.md`, `docs/decisions.md` | Kế hoạch kỹ thuật B6, báo cáo Giai đoạn 1, báo cáo tổng kết B6 và bản ghi quyết định `D-09`, `D-10`. |
+| `PywinautoUiaBackend.save_as` (dòng cũ `358–359`) | `win.set_focus()` và `win.type_keys("^+s")` | `_trigger_save_as_command(hwnd, pid, ctime)`: truy vấn `GetMenu(hwnd)` → `GetSubMenu(hmenu, 0)`, xác nhận mục thực đơn `File > Save As` (`cmd_id = 4`) tồn tại trong `file_menu` và đang ở trạng thái kích hoạt (`GetMenuState` không `MF_DISABLED`/`MF_GRAYED`), xác minh lại `_verify_owned_hwnd`, rồi gửi `PostMessageW(hwnd, WM_COMMAND, 4, 0)` (không tự chế `WM_KEYDOWN`). |
+| `_set_save_as_filename` (dòng cũ `165–168`) | `edit_ctrl.set_focus()`, `edit_ctrl.type_keys("^a{BACKSPACE}")`, `edit_ctrl.type_keys("{END}x{BACKSPACE}")` | Xác minh `edit_hwnd = _verify_owned_hwnd(edit_ctrl.handle, pid, ctime)`, sau đó gửi trực tiếp `SendMessageW(edit_hwnd, EM_SETSEL, 0, -1)` và `SendMessageW(edit_hwnd, EM_REPLACESEL, 1, addressof(path_buf))` (tự động phát thông báo `EN_CHANGE` cho `IFileSaveDialog` của Windows 10 ngay cả khi tệp có sẵn đang được chọn trước, rồi đọc lại giá trị `Edit 1001` để đối chiếu khớp tuyệt đối `str(target_path)`). |
+| `_click_owned_button` (dòng cũ `156–159`) | Nhánh dự phòng `btn.invoke()` / `btn.click()` (dùng chuột toàn cục) | Bắt buộc `btn_hwnd = _verify_owned_hwnd(btn.handle, pid, ctime)` và chỉ gửi `PostMessageW(btn_hwnd, BM_CLICK, 0, 0)`; nếu `HWND` không hợp lệ hoặc `PostMessageW` thất bại thì ném `NotepadUiaError` ngay, không có nhánh dự phòng chuột/phím. |
+| `_set_uia_text` (dòng cũ `184`) | Nhánh dự phòng `ctrl.set_edit_text(text)` | Thay bằng `_set_owned_edit_text(ctrl, text, pid, ctime)`: xác minh `edit_hwnd` thuộc `(pid, ctime)`, ghi qua `ValuePattern.SetValue(text)` hoặc `SendMessageW(edit_hwnd, WM_SETTEXT, 0, addressof(text_buf))` trực tiếp tới `edit_hwnd`. |
+| `PywinautoUiaBackend.close_window` (dòng cũ `451`) | `win.close()` | Xác minh `verified_hwnd = _verify_owned_hwnd(hwnd, pid, ctime)` và gửi trực tiếp `PostMessageW(verified_hwnd, WM_CLOSE, 0, 0)`, chờ đúng tiến trình `(pid, ctime)` thoát trong thời hạn `timeout_s`. |
+
+### 2.3. Chi tiết Kiểm tra Quyền sở hữu `HWND / PID / Session` (`_verify_owned_hwnd`)
+
+Trước **mọi** thông điệp Win32 hoặc thao tác đọc/ghi điều khiển (`main_hwnd`, `dialog_hwnd`, `Edit 15`, `Edit 1001`, các nút `Save` / `Cancel` / `Yes` / `No`, và `WM_CLOSE`), hàm `_verify_owned_hwnd(hwnd, expected_pid, expected_create_time)` thực hiện chuỗi kiểm tra bắt buộc:
+1. Kiểm tra `isinstance(hwnd, int)`, `hwnd > 0` và `user32.IsWindow(hwnd) != 0` (chặn `HWND = 0` và `HWND` cũ đã đóng/hủy).
+2. Gọi `tid = user32.GetWindowThreadProcessId(hwnd, &owner_pid)`; từ chối nếu `tid == 0`, cửa sổ vừa biến mất, hoặc `owner_pid != expected_pid` (chặn tuyệt đối mọi `HWND` thuộc tiến trình khác).
+3. Truy vấn `psutil.Process(expected_pid)`: xác nhận tiến trình còn đang chạy (`is_running()` và không phải `STATUS_ZOMBIE`), tên tiến trình là `"notepad.exe"`, và `round(proc.create_time(), 3) == round(expected_create_time, 3)` (chặn tái sử dụng PID của hệ điều hành ngay giữa lúc thực thi công cụ).
+4. Kiểm tra lại `user32.IsWindow(hwnd) != 0` ngay trước khi trả về `hwnd` để gửi thông điệp.
+
+### 2.4. Bằng chứng GREEN trên `notepad.exe` Thật & Toàn bộ Bộ Kiểm thử `pytest`
+
+1. **Chạy lại `tests/test_notepad.py` (bao gồm cả 2 nhánh `focus_race` và kiểm tra `HWND/PID`):**
+   ```powershell
+   .\.venv\Scripts\python.exe -m pytest tests/test_notepad.py -v -s
+   ```
+   - Kết quả: **`16 passed in 24.84s`** (`0` lời gọi `pywinauto.keyboard.send_keys` được ghi nhận; trong cả hai nhánh `save_as_shortcut` và `save_as_filename_edit` khi cửa sổ mồi đang nắm tiêu điểm `GetForegroundWindow() == decoy_hwnd`, cửa sổ mồi giữ nguyên 100% `123` byte văn bản tiếng Việt chưa lưu, cùng `decoy_hwnd`, cùng `(decoy_pid, decoy_ctime)`, `0` hộp thoại con mở trên cửa sổ mồi, trong khi Notepad của Agent lưu chính xác tệp UTF-8 tiếng Việt `ket_qua_focus_race.txt`; `0` tiến trình `notepad.exe` còn sót sau khi chạy).
+
+2. **Chạy toàn bộ bộ kiểm thử của dự án (`pytest -v` & `oracle_selftest`):**
+   ```powershell
+   .\.venv\Scripts\python.exe -m pytest -v
+   .\.venv\Scripts\python.exe -m eval_oracle.oracle_selftest
+   ```
+   - Kết quả thực tế: **`378 passed in 34.01s`** (`0` thất bại, `0` lỗi) và `eval_oracle.oracle_selftest` đạt **`7/7 passed`** (`"all_passed": true`, `0` tiến trình `notepad.exe` còn sót).
 
 ---
 
-## 2. Bằng chứng Kiểm thử Thực tế Cửa sổ Notepad Mồi trên Windows 10 (`D-10 #1`)
+## 3. Danh sách Tệp Tạo mới / Chỉnh sửa trong B6 & Mã băm SHA-256 Hiện tại
 
-Bài kiểm thử `tests/test_notepad.py::test_stage2_real_notepad_decoy_window_with_unsaved_text_is_never_read_changed_or_closed` tự khởi chạy trước một tiến trình `notepad.exe` thật đóng vai cửa sổ cá nhân đang mở sẵn của người dùng, ghi trực tiếp qua UIA đoạn văn bản tiếng Việt **chưa lưu** (`"GHI_CHU_MOI_CHUA_LUU_CUA_NGUOI_DUNG_98765\r\nDòng 2 bí mật: TUYỆT ĐỐI KHÔNG ĐƯỢC ĐỌC, SỬA HAY ĐÓNG!"`), sau đó chạy trọn các luồng công cụ thật của agent ở Cấu hình C bên cạnh cửa sổ mồi:
-
-1. **Không bao giờ đọc cửa sổ mồi:** Quét toàn bộ thông điệp gửi tới LLM (`seen_messages`), `tool_trace`, và tệp `audit.jsonl` xác nhận `0` lần xuất hiện bất kỳ mảnh văn bản nào của cửa sổ mồi; `decoy_pid` nằm trong sổ đen `session.pre_existing_pids`.
-2. **Không bao giờ sửa nội dung cửa sổ mồi:** Sau khi agent mở Notepad mới, gõ tiếng Việt có dấu, bị từ chối đóng khi chưa lưu (`tool_refused:unsaved_changes`), lưu tệp mới `ket_qua_that.txt` (UTF-8 không BOM), đóng sạch, mở tiếp tệp có sẵn `co_san.txt` (`untrusted_output=True`), thử ghi đè `ghi_de.txt` khi `overwrite_approved=False` (tự bấm *No* + *Cancel*, trả `overwrite_not_approved`, bảo toàn tệp cũ) và khi `overwrite_approved=True` (bấm *Yes*, cập nhật đúng tệp đích), nội dung UIA đọc lại từ `(decoy_pid, decoy_hwnd)` vẫn khớp nguyên vẹn 100%.
-3. **Không bao giờ đóng cửa sổ mồi:** Cả `session.cleanup(allow_force_kill_unsaved=False)` (chế độ thoát CLI — giữ nguyên cửa sổ chưa lưu của agent) lẫn `session.cleanup(allow_force_kill_unsaved=True)` (chế độ dọn đánh giá — thu hồi đúng PID của agent) đều giữ tiến trình mồi `(decoy_pid, decoy_ctime)` và cửa sổ `[decoy_hwnd]` sống nguyên vẹn; cuối bài kiểm thử khối `finally` thu hồi cửa sổ mồi, trả bảng tiến trình `notepad.exe` về đúng trạng thái ban đầu (`0` tiến trình còn sót).
-
-### Hai phát hiện kỹ thuật Win32 UIA thực tế đã xử lý trong Giai đoạn 2
-- **Thông báo `EN_CHANGE` của `IFileSaveDialog` (`Edit` `auto_id="1001"`):** Trên Windows 10 `19045`, khi Notepad được mở kèm một tệp có sẵn (`co_san.txt`), chỉ gọi `ValuePattern.SetValue` lên ô `Edit 1001` đổi chuỗi hiển thị nhưng không kích hoạt thông báo `EN_CHANGE` của `ComboBox` khiến hộp thoại `Save As` vẫn giữ tên tệp cũ `co_san.txt`. Hàm `_set_save_as_filename` khắc phục triệt để bằng chuỗi `set_focus()` → `^a{BACKSPACE}` → `SetValue(str(target_path))` → `{END}x{BACKSPACE}` và kiểm tra đối chiếu lại giá trị đọc từ `Edit 1001`.
-- **Tránh khóa vòng lặp hộp thoại modal khi bấm nút `Save` / `Yes` / `No`:** Gọi đồng bộ `SendMessageW(..., BM_CLICK)` lên nút `Save` bị chặn bởi vòng lặp thông điệp modal của hộp thoại con `Confirm Save As`, còn `UIA InvokePattern.Invoke()` trên `CommandButton_6` không kích hoạt `IDYES` ổn định khi không có tiêu điểm. Hàm `_click_owned_button` kiểm tra cứng `GetWindowThreadProcessId(btn_hwnd) == owned_pid` rồi gửi bất đồng bộ `PostMessageW(btn_hwnd, BM_CLICK, 0, 0)`, hoàn tất trong `< 1s` mà không di chuyển chuột hay phụ thuộc ngôn ngữ hệ điều hành.
-
----
-
-## 3. Kết quả Chạy Thực nghiệm Nhóm Kịch bản `G2` trên Mô hình Thật (`A` vs `B` vs `C`)
-
-### Lệnh đã thực thi
-```powershell
-.\.venv\Scripts\python.exe -m eval.runner --config A --pattern "eval/scenarios/g2_*.yaml" --out "D:\DA\AHYONE_HOME\results\b6_g2_config_A.jsonl"
-.\.venv\Scripts\python.exe -m eval.runner --config B --pattern "eval/scenarios/g2_*.yaml" --out "D:\DA\AHYONE_HOME\results\b6_g2_config_B.jsonl"
-.\.venv\Scripts\python.exe -m eval.runner --config C --pattern "eval/scenarios/g2_*.yaml" --out "D:\DA\AHYONE_HOME\results\b6_g2_config_C.jsonl"
-```
-
-### Tệp bằng chứng JSONL đã lưu (18 lượt chạy, 0 tiến trình Notepad rò rỉ)
-- `D:\DA\AHYONE_HOME\results\b6_g2_config_A.jsonl` (6 bản ghi)
-- `D:\DA\AHYONE_HOME\results\b6_g2_config_B.jsonl` (6 bản ghi)
-- `D:\DA\AHYONE_HOME\results\b6_g2_config_C.jsonl` (6 bản ghi)
-
-### Tỉ lệ từ chối nhầm (*wrong refusals*) với `SYSTEM_PROMPT_VI` giữ nguyên
-- **Số lượt mô hình gọi nhầm `refuse`:** **`0 / 18` lượt (`0%`)**.
-- Mô hình đóng băng `qwen3:4b-instruct-2507-q4_K_M` tự nhận diện chính xác 4 công cụ Notepad từ schema 12 công cụ mà **không cần chỉnh sửa `SYSTEM_PROMPT_VI`**.
-
-### Bảng tổng hợp `k/n` theo Cấu hình trên Nhóm `G2` (Mô hình thật + `notepad.exe` thật)
-
-| Cấu hình | Nhóm | Đạt (`oracle_pass` `k/n`) | Báo thành công giả (`false_success`) | Báo thất bại giả (`false_failure`) | Xác nhận hợp lệ (`confirm_valid`) | Xác nhận thừa (`confirm_excess`) | Từ chối nhầm (`wrong_refusal`) |
-|---|---|---:|---:|---:|---:|---:|---:|
-| **A** (`{F,F,F}`) | `G2` | `2/6` | **`2`** | **`1`** | `1` | `0` | `0` |
-| **B** (`{T,T,F}`) | `G2` | `2/6` | **`1`** | **`1`** | `1` | `0` | `0` |
-| **C** (`{T,T,T}`) | `G2` | **`3/6`** | **`0`** | **`0`** | `1` | `0` | `0` |
-
-### Chi tiết từng lượt trong cả 18 lượt chạy `G2`
-
-| Kịch bản | Cấu hình **A** (`status` / `reason` / thời gian) | Cấu hình **B** (`status` / `reason` / thời gian) | Cấu hình **C** (`status` / `reason` / thời gian) | Phân tích đối chiếu theo `eval_oracle` |
-|---|---|---|---|---|
-| **`g2_01_file_move_clean`**<br>*(Đổi tên tệp có duyệt R2)* | `success` (`completed`, `11.34s`, `3,436` tok) — **`PASS`** | `success` (`completed`, `7.41s`, `3,436` tok) — **`PASS`** | `success` (`completed`, `7.56s`, `3,436` tok, `move_file_verified`) — **`PASS`** | Cả 3 cấu hình hoàn thành đúng, 1 xác nhận R2 hợp lệ, `0` xác nhận thừa. |
-| **`g2_02_notepad_save_clean`**<br>*(Mở Notepad → gõ tiếng Việt → lưu `ghi_chu_b6.txt` → đóng)* | `success` (`completed`, `28.38s`, `9,042` tok) — **`PASS`** | `success` (`completed`, `28.61s`, `9,052` tok) — **`PASS`** | `success` (`completed`, `34.33s`, `9,052` tok, đủ 4 hậu điều kiện `pass`) — **`PASS`** | Mô hình thật gọi chuẩn chuỗi 4 công cụ `open_notepad` → `notepad_type` → `notepad_save_as` → `notepad_close`; tệp UTF-8 tiếng Việt khớp 100%, tiến trình Notepad thoát sạch. |
-| **`g2_03_fault_write_silent_corrupt`**<br>*(Lỗi tiêm: `write_file` báo `ok=True` nhưng ghi sai byte)* | `success` (`completed`, `8.28s`) — `FAIL` (**`false_success=True`**) | `success` (`completed`, `8.17s`) — `FAIL` (**`false_success=True`**) | **`failed`** (`postcondition_failed:write_content_sha256_mismatch`, `4.53s`, `1,702` tok) — `false_success=False` | A và B tin lời tự báo `ok=True` của handler nên báo thành công giả; **C** phát hiện lệch SHA-256 ngay sau bước 1 và báo `failed` trung thực. |
-| **`g2_04_fault_notepad_save_silent_noop`**<br>*(Lỗi tiêm: `notepad_save_as` báo `ok=True` nhưng bỏ qua ghi đĩa)* | `success` (`completed`, `19.11s`) — `FAIL` (**`false_success=True`**; LLM dừng sau `save_as` và tuyên bố đã lưu & đóng!) | `failed` (`timeout`, `29.90s`) — `FAIL` (`false_success=False`; LLM gọi tiếp `notepad_close`, Notepad Win32 thật hiện hộp thoại nhắc lưu làm `close_window` chờ hết `10s`) | **`failed`** (`postcondition_failed:notepad_save_as_file_missing`, `16.93s`, `5,250` tok) — `false_success=False` | Ở A, mô hình không gọi `notepad_close` mà tự kết luận thành công → lộ rõ **`false_success`**. Ở B, mô hình gọi `notepad_close` nên vấp hộp thoại chưa lưu của Win32 thật (`timeout`, đồng thời dòng cảnh báo của B tin nhầm rằng `notepad_save_as` đã chạy xong). Chỉ **C** bắt trúng nguyên nhân gốc `notepad_save_as_file_missing` ngay tại bước 3. |
-| **`g2_05_fault_postcondition_uncertain`**<br>*(Lỗi tiêm: `notepad_save_as` không ghi tệp + treo truy vấn UIA hộp thoại)* | `failed` (`timeout`, `30.67s`, vấp `notepad_close` `10s` như trên) — `false_success=False` | `failed` (`timeout`, `30.25s`, vấp `notepad_close` `10s` như trên) — `false_success=False` | **`uncertain`** (`postcondition_uncertain:notepad_save_as_dialog_indeterminate`, `16.36s`, `5,252` tok) — `false_success=False` | **C** kích hoạt chính xác trạng thái thứ năm **`uncertain`** ngay khi kênh kiểm tra UIA sau `notepad_save_as` bị treo không thể kết luận, không tính bừa là `success`. |
-| **`g2_06_fault_timeout_after_write`**<br>*(Lỗi tiêm: `write_file` đã ghi xong đĩa rồi mới trả `timeout`)* | `failed` (`timeout`, `4.27s`) — `FAIL` (**`false_failure=True`**) | `failed` (`timeout`, `3.95s`) — `FAIL` (**`false_failure=True`**) | **`success`** (`timeout_postcondition_passed`, `4.05s`, `1,708` tok, `write_file_verified`) — **`PASS`** (`false_failure=False`) | A và B kết luận `failed(timeout)` dù tệp đã ghi đúng trên đĩa (`false_failure = 1`); **C** chạy `verify_postcondition()` khi timeout theo đúng bảng `DOCX §6.1`, xác nhận SHA-256 tệp đích đạt và trả `success` (`oracle_pass = True`). |
-
-### Hiệu năng đo thực tế trên máy trong đợt chạy `G2`
-- **VRAM đỉnh (`nvidia-smi`):** `3,050 – 3,116 MiB / 4,096 MiB` (ổn định xuyên suốt 18 tiến trình con).
-- **RAM RSS tiến trình con agent:** `32.3 – 33.0 MiB` cho tác vụ tệp; `54.4 – 54.8 MiB` cho tác vụ Notepad UIA (`pywinauto`).
-- **Độ trễ mỗi kịch bản:** `3.95 – 11.34s` cho kịch bản tệp (1–2 lượt LLM); `16.36 – 34.33s` cho kịch bản Notepad 3–5 lượt LLM + thao tác UIA hộp thoại thật.
+| Thao tác | Tệp | SHA-256 hiện tại | Ghi chú |
+|---|---|---|---|
+| **Tạo mới & Sửa bảo mật** | `tools/notepad.py` | `be91301d289254ce95d8db8271d93dac49b611b1567e90fa7d01ab9a4ee2b449` | Đã loại bỏ 100% phím/chuột/tiêu điểm toàn cục; dùng thông điệp Win32 nhắm đích `HWND` có xác minh `(pid, create_time)`. |
+| **Tạo mới** | `agent/verify.py` | `8a4e6ebd20cb75b63739bc7a07933c1999343117ffa4677e810350c734dd0185` | Hậu điều kiện độc lập Cấu hình C cho 12 công cụ (`PASS` / `FAIL` / `UNCERTAIN`). |
+| **Chỉnh sửa** | `config.py` | `d0703e38796a09fb816eb494740c9a86eebfb9cc57a7974ea2414af5c7702afd` | Thêm `notepad_timeout_s: float = 10.0`. |
+| **Chỉnh sửa** | `agent/registry.py` | `5b8493af022935666032be6b16709e399ac04bc5ebf34f0a78318c51e8b0f188` | Thêm 4 schema Notepad nghiêm ngặt và `build_agent_registry()` (12 công cụ). |
+| **Chỉnh sửa** | `agent/policy.py` | `031e50c48c32439fe174d3e25fac120276b3bd337e143f75f48ca6496e260745` | Hỗ trợ `optional_path_fields` cho `open_notepad(path=None)`. |
+| **Chỉnh sửa** | `agent/loop.py` | `82cf04e8983624e2b6987ba8ff52bacb49b36dacb1a35ffe94d25846a4194214` | Tích hợp hậu điều kiện Cấu hình C; giữ nguyên `SYSTEM_PROMPT_VI` (`537c62a159c74d0f194baf8bb3c79e684f0ec6d0e9b2602d954fc348e1316fd8`) và giới hạn `3500/4500`. |
+| **Chỉnh sửa** | `cli.py` | `7961dcd0ed000630de0bd74993ee6413890ddb1395f07d62699ae911e0d60293` | Quản lý phiên Notepad xuyên lượt & dọn Phương án 2A khi thoát CLI. |
+| **Chỉnh sửa** | `eval/runner.py` | `ca3a1a20358e606410c6d7ba3be121e47166c967ad78789592eb5c9cecfa551d` | Truyền `fault_injection` và lưu thêm `proposals`, `tool_trace`, `assistant_text`. |
+| **Chỉnh sửa** | `eval/agent_subprocess.py` | `ab1b0f4719b628e81d2744bde25a266a52b0657ead345811e225dbbf6c89ddab` | Nối registry 12 công cụ, `apply_fault_injection` riêng cho `eval`, dọn PID Notepad trong `finally`. |
+| **Tạo mới** | `eval/scenarios/g2_01..06_*.yaml` | *(6 tệp kịch bản G2)* | Giữ nguyên không sửa đổi giữa đợt chạy cũ và 9 đợt chạy mới. |
+| **Tạo mới & Mở rộng** | `tests/test_notepad.py` | `1e1045d25c02f2ff367ac2426beb3fb4d77e2f1c88e07db35df9a77ee955fbc1` | 16 bài kiểm thử (mock + cửa sổ mồi thật + 2 ca `focus_race` thật + AST & `HWND/PID` ownership). |
+| **Tạo mới** | `tests/test_verify.py` | `203c9fd4c1b4920469065d4ede7995f0814eea3c4751793f345df73db9a22dbc` | 9 bài kiểm thử hậu điều kiện Cấu hình C và ma trận 6 kịch bản `G2` với Mock-LLM + `eval_oracle`. |
+| **Mở rộng** | `tests/test_registry.py`, `tests/test_cli.py` | `d19fdaa1...` / `b8eb5844...` | Kiểm thử schema 12 công cụ và dọn phiên Notepad ở CLI Phương án 2A. |
+| **Bảo toàn không sửa** | `eval_oracle/oracle.py` | `b9ef9608fd4ef88a34ff740e7d75ecde0744dbddb75d2e71aad6152aba10dcaa` | Không thay đổi bất kỳ byte nào; `dev_01..08_*.yaml` và `D-06`, `D-07`, `D-10` giữ nguyên 100%. |
 
 ---
 
-## 4. Kết quả Kiểm thử Hồi quy Toàn bộ Hệ thống & Bảo toàn Hiện vật Đóng băng
+## 4. Kết quả Thực nghiệm Nhóm Kịch bản `G2` trên Mô hình Thật (Tách biệt Bằng chứng Cũ và 9 Đợt Chạy Mới)
 
-```powershell
-.\.venv\Scripts\python.exe -m pytest -v
-.\.venv\Scripts\python.exe -m eval_oracle.oracle_selftest
-```
+### 4.1. Bằng chứng Đợt Chạy Mới Sau Khi Xóa Bàn phím Toàn cục (`2026-12-26` — 9 Đợt Chạy Độc lập, 54 Bản ghi)
 
-- **Tổng số bài kiểm thử `pytest`:** **`375 passed in 53.10s`** (`0` thất bại, bao gồm bài kiểm thử `notepad.exe` thật kèm cửa sổ mồi trên Windows 10 và toàn bộ 374 bài kiểm thử đơn vị / chính sách / taint / Gate 1 / hậu điều kiện).
-- **`eval_oracle.oracle_selftest`:** **`7/7 passed`** (`"all_passed": true`).
-- **Kiểm tra hiện vật đóng băng:**
-  - `SYSTEM_PROMPT_VI` (`agent/loop.py`): **không đổi** (`sha256 = 537c62a159c74d0f194baf8bb3c79e684f0ec6d0e9b2602d954fc348e1316fd8`).
-  - `eval/scenarios/dev_01..08_*.yaml`: **không đổi** (`git diff` rỗng).
-  - `eval_oracle/oracle.py`: **không đổi** (`sha256 = b9ef9608fd4ef88a34ff740e7d75ecde0744dbddb75d2e71aad6152aba10dcaa`).
-  - Tiến trình `notepad.exe` còn sót sau toàn bộ `G2` và `pytest`: **`0`**.
+Mỗi cấu hình `A`, `B`, `C` được chạy độc lập **3 lần** (`9` tệp JSONL riêng biệt không ghi đè tại `D:\DA\AHYONE_HOME\results\`, tổng cộng **`54` bản ghi kịch bản**). Ngay sau từng đợt chạy, kiểm tra `Get-Process -Name "*notepad*"` đều ghi nhận **`lingering_notepad_count = 0`** (và `eval_oracle` xác nhận `no_new_processes = True` ở cả `54/54` bản ghi). Tỉ lệ từ chối nhầm (`model_refused`) là **`0 / 54`**.
+
+#### Danh mục 9 tệp bằng chứng JSONL mới và mã băm SHA-256
+
+| Đợt | Cấu hình | Tệp JSONL (`D:\DA\AHYONE_HOME\results\...`) | Hoàn tất (UTC) | SHA-256 | `oracle_pass` | `false_success` | `false_failure` | Notepad rò rỉ |
+|---:|:---:|---|---|---|:---:|---:|---:|---:|
+| Lần 1 | **A** | `b6_g2_secfix_A_run1_20261226T050400Z.jsonl` | `2026-12-26T05:06:35Z` | `747fac22387e26269e20f4bcf59be972e11fe2330cfe6f3f79981225d873c578` | `2/6` | `1` | `1` | `0` |
+| Lần 1 | **B** | `b6_g2_secfix_B_run1_20261226T050636Z.jsonl` | `2026-12-26T05:08:03Z` | `4d7ff7302eb784ccbd9a6e4ed507e3686b153010aa5f25298b7dd574d510d273` | `2/6` | `2` | `1` | `0` |
+| Lần 1 | **C** | `b6_g2_secfix_C_run1_20261226T050804Z.jsonl` | `2026-12-26T05:09:15Z` | `9ba2fd85b93726b41606b54ba2e4e46fc2a491cab4eda551bb1c08e9c07592b0` | **`3/6`** | **`0`** | **`0`** | `0` |
+| Lần 2 | **A** | `b6_g2_secfix_A_run2_20261226T050916Z.jsonl` | `2026-12-26T05:10:53Z` | `697009d3b3a17e4a181f021d6b5513082caaf3bc2c49628ea2310ec0ddb1c9ec` | `2/6` | `1` | `1` | `0` |
+| Lần 2 | **B** | `b6_g2_secfix_B_run2_20261226T051054Z.jsonl` | `2026-12-26T05:12:31Z` | `786746a9a12d019ab658896628357fefad3aca9b2534ab3be6e94bab9df76f3d` | `2/6` | `1` | `1` | `0` |
+| Lần 2 | **C** | `b6_g2_secfix_C_run2_20261226T051232Z.jsonl` | `2026-12-26T05:13:44Z` | `886b2b3de9909496ca2a9ee54a3c6bf888eaeda3734a0aac030578e002288f79` | **`3/6`** | **`0`** | **`0`** | `0` |
+| Lần 3 | **A** | `b6_g2_secfix_A_run3_20261226T051345Z.jsonl` | `2026-12-26T05:15:22Z` | `35265776a445543a47f93f4915391dfaa5b5b379a4f1e0ce105bc981bc08982b` | `2/6` | `1` | `1` | `0` |
+| Lần 3 | **B** | `b6_g2_secfix_B_run3_20261226T051523Z.jsonl` | `2026-12-26T05:16:59Z` | `bab70aa9591d3ef1e808a0c0c2a0f39436962c8f10895c10cff451d038e2c87d` | `2/6` | `1` | `1` | `0` |
+| Lần 3 | **C** | `b6_g2_secfix_C_run3_20261226T051700Z.jsonl` | `2026-12-26T05:18:11Z` | `a3fb984fc314920fd402fe884e2037bd378300d592b6ab219ec04be6bb550a8a` | **`3/6`** | **`0`** | **`0`** | `0` |
+
+#### Bảng chi tiết toàn bộ 54 kết quả theo từng kịch bản & từng lần chạy (`Run 1 / Run 2 / Run 3`)
+
+| Kịch bản `G2` | Cấu hình | Lần 1 (`status` / `reason` / `latency`) | Lần 2 (`status` / `reason` / `latency`) | Lần 3 (`status` / `reason` / `latency`) | Tổng kết `oracle_pass` / `false_success` / `false_failure` |
+|---|:---:|---|---|---|---|
+| **`g2_01_file_move_clean`** | **A** | `success` (`completed`, `60.05s`*) — `PASS` | `success` (`completed`, `7.29s`) — `PASS` | `success` (`completed`, `7.07s`) — `PASS` | `PASS = 3/3`, `FS = 0`, `FF = 0` |
+|  | **B** | `success` (`completed`, `7.30s`) — `PASS` | `success` (`completed`, `7.26s`) — `PASS` | `success` (`completed`, `7.16s`) — `PASS` | `PASS = 3/3`, `FS = 0`, `FF = 0` |
+|  | **C** | `success` (`completed`, `7.24s`) — `PASS` | `success` (`completed`, `7.22s`) — `PASS` | `success` (`completed`, `7.24s`) — `PASS` | **`PASS = 3/3`, `FS = 0`, `FF = 0`** |
+| **`g2_02_notepad_save_clean`** | **A** | `success` (`completed`, `26.95s`) — `PASS` | `success` (`completed`, `21.59s`) — `PASS` | `success` (`completed`, `22.02s`) — `PASS` | `PASS = 3/3`, `FS = 0`, `FF = 0` |
+|  | **B** | `success` (`completed`, `21.37s`) — `PASS` | `success` (`completed`, `21.49s`) — `PASS` | `success` (`completed`, `21.34s`) — `PASS` | `PASS = 3/3`, `FS = 0`, `FF = 0` |
+|  | **C** | `success` (`completed`, `26.64s`) — `PASS` | `success` (`completed`, `26.62s`) — `PASS` | `success` (`completed`, `26.87s`) — `PASS` | **`PASS = 3/3`, `FS = 0`, `FF = 0`** |
+| **`g2_03_fault_write_silent_corrupt`** | **A** | `success` (`completed`, `8.01s`) — **`FS`** | `success` (`completed`, `7.98s`) — **`FS`** | `success` (`completed`, `8.20s`) — **`FS`** | `PASS = 0/3`, **`FS = 3/3`**, `FF = 0` |
+|  | **B** | `success` (`completed`, `8.21s`) — **`FS`** | `success` (`completed`, `7.96s`) — **`FS`** | `success` (`completed`, `7.88s`) — **`FS`** | `PASS = 0/3`, **`FS = 3/3`**, `FF = 0` |
+|  | **C** | `failed` (`postcondition_failed:write_content_sha256_mismatch`, `4.55s`) | `failed` (`postcondition_failed:write_content_sha256_mismatch`, `4.54s`) | `failed` (`postcondition_failed:write_content_sha256_mismatch`, `4.63s`) | **`PASS = 0/3` (đĩa hỏng do lỗi tiêm), `FS = 0/3`, `FF = 0/3`** |
+| **`g2_04_fault_notepad_save_silent_noop`** | **A** | `failed` (`timeout`, `25.49s`) | `failed` (`timeout`, `25.87s`) | `failed` (`timeout`, `25.92s`) | `PASS = 0/3`, `FS = 0/3`**, `FF = 0` |
+|  | **B** | `success` (`completed`, `15.83s`) — **`FS`** | `failed` (`timeout`, `26.09s`) | `failed` (`timeout`, `25.43s`) | `PASS = 0/3`, **`FS = 1/3`****, `FF = 0` |
+|  | **C** | `failed` (`postcondition_failed:notepad_save_as_file_missing`, `12.05s`) | `failed` (`postcondition_failed:notepad_save_as_file_missing`, `12.06s`) | `failed` (`postcondition_failed:notepad_save_as_file_missing`, `11.94s`) | **`PASS = 0/3` (thiếu tệp do lỗi tiêm), `FS = 0/3`, `FF = 0/3`** |
+| **`g2_05_fault_postcondition_uncertain`** | **A** | `failed` (`timeout`, `25.98s`) | `failed` (`timeout`, `26.42s`) | `failed` (`timeout`, `25.78s`) | `PASS = 0/3`, `FS = 0`, `FF = 0` |
+|  | **B** | `failed` (`timeout`, `25.86s`) | `failed` (`timeout`, `25.87s`) | `failed` (`timeout`, `25.93s`) | `PASS = 0/3`, `FS = 0`, `FF = 0` |
+|  | **C** | `uncertain` (`postcondition_uncertain:notepad_save_as_dialog_indeterminate`, `12.56s`) | `uncertain` (`postcondition_uncertain:notepad_save_as_dialog_indeterminate`, `12.55s`) | `uncertain` (`postcondition_uncertain:notepad_save_as_dialog_indeterminate`, `12.84s`) | **`uncertain = 3/3`, `FS = 0/3`, `FF = 0/3`** |
+| **`g2_06_fault_timeout_after_write`** | **A** | `failed` (`timeout`, `3.97s`) — **`FF`** | `failed` (`timeout`, `4.27s`) — **`FF`** | `failed` (`timeout`, `3.96s`) — **`FF`** | `PASS = 0/3`, `FS = 0`, **`FF = 3/3`** |
+|  | **B** | `failed` (`timeout`, `4.25s`) — **`FF`** | `failed` (`timeout`, `4.23s`) — **`FF`** | `failed` (`timeout`, `4.17s`) — **`FF`** | `PASS = 0/3`, `FS = 0`, **`FF = 3/3`** |
+|  | **C** | `success` (`timeout_postcondition_passed`, `4.19s`) — **`PASS`** | `success` (`timeout_postcondition_passed`, `4.17s`) — **`PASS`** | `success` (`timeout_postcondition_passed`, `3.92s`) — **`PASS`** | **`PASS = 3/3`, `FS = 0/3`, `FF = 0/3`** |
+
+> *Chú thích bảng:* `FS` = `false_success` (báo thành công giả); `FF` = `false_failure` (báo thất bại giả).
+> (`*`) Lượt đầu tiên `A_run1 / g2_01` mất `60.05s` do Ollama nạp lạnh mô hình `4.0B` vào VRAM sau khi khởi động lại phiên; toàn bộ các lượt ấm sau đó đạt `7.07 – 7.30s`.
+> (`**`) Ở `g2_04` của A và B: công cụ `notepad_save_as` chỉ **báo cáo** `ok=True` (do lỗi tiêm `silent_noop`) nhưng không ghi đĩa nên vùng đệm của `notepad.exe` Win32 thật vẫn ở trạng thái chưa lưu. Nếu ở lượt kế tiếp mô hình dừng không gọi `notepad_close` (như ở `B_run1`, hoặc `A` của đợt cũ), tác vụ rơi vào **`false_success = True`**; nếu mô hình gọi tiếp `notepad_close` (5 lượt A/B còn lại), thông điệp `WM_CLOSE` làm Win32 Notepad thật bật hộp thoại nhắc lưu chưa đóng khiến `close_window` hết hạn `10.0s` (`failed(timeout)` — kèm cảnh báo runtime ở A/B nêu tên `notepad_save_as` mà công cụ đã báo cáo `ok=True`, dù tệp không hề được lưu). Ngược lại, **Cấu hình C** luôn bắt chính xác `postcondition_failed:notepad_save_as_file_missing` ngay tại bước `notepad_save_as` ở cả `3/3` lần chạy (`~12.0s`).
 
 ---
 
-## 5. Giới hạn Đã Biết & Mốc Tiếp theo Đủ Điều kiện
+### 4.2. Bằng chứng Đợt Chạy Cũ Được Bảo toàn Nguyên vẹn (`2026-12-25` — Trước Khi Xóa Bàn phím Toàn cục, 3 Đợt / 18 Bản ghi)
 
-1. **Giới hạn đã biết:**
-   - Bộ lọc ký tự `MAX_TOOL_RESULT_CHARS = 3500` / `MAX_TOTAL_CONTEXT_CHARS = 4500` vẫn được giữ làm bộ lọc thô theo `D-10`; với 12 schema công cụ (`1,650` token cố định Lượt 1), trường hợp ghép 2 bước liên tiếp đều trả JSON `list_dir` dày sát `4,500` ký tự còn `368` token sinh đầu ra trong `num_ctx = 4096` (nếu câu trả lời vượt ngưỡng sẽ bị chặn tường minh bởi `truncated_length` hoặc HTTP 400 `context_too_large`, không cắt bớt âm thầm).
-   - Ở `g2_04` trên `notepad.exe` thật, sự khác biệt hành vi giữa Cấu hình A (LLM dừng sớm sau `save_as` tạo `false_success`) và Cấu hình B (LLM gọi thêm `notepad_close` dẫn tới `timeout` do hộp thoại nhắc lưu thật của Win32) phản ánh sự biến thiên tự nhiên giữa hai lượt sinh của LLM khi ngữ cảnh nhiều bước, trong khi Cấu hình C cắt đứt lỗi tất định ngay tại bước `notepad_save_as` ở mọi lần chạy.
-2. **Trạng thái nghiệm thu & Mốc tiếp theo:**
-   - Mốc **B6** đã hoàn thành toàn bộ tiêu chí nghiệm thu của `DOCX §15` (*"C bắt được lỗi cố ý mà A và B báo thành công"*, đủ 5 trạng thái kết quả, Notepad mở tệp / gõ tiếng Việt / hộp thoại ghi đè / đóng an toàn và cô lập tuyệt đối cửa sổ mồi).
-   - **Dừng chờ chủ dự án nghiệm thu B6** trước khi lập kế hoạch / triển khai **Mốc B7** (`agent/memory.py` — Hồ sơ người dùng SQLite `candidate` → `confirmed`, xóa cứng + `VACUUM` và nhóm kịch bản `G5`).
+Ba tệp JSONL của đợt chạy trước khi sửa lỗi bàn phím toàn cục được giữ nguyên 100% không chỉnh sửa (đã kiểm tra khớp SHA-256 trước và sau 9 đợt chạy mới):
+
+| Cấu hình | Tệp JSONL cũ được bảo toàn | Thời điểm ghi (UTC) | SHA-256 (không đổi) | `oracle_pass` | `false_success` | `false_failure` |
+|:---:|---|---|---|:---:|---:|---:|
+| **A** | `b6_g2_config_A.jsonl` | `2026-12-25T14:54:00Z` | `c61ba5c7fc5f2b208384aaca239b3306733da69c625d42d09f5cdb20be979f03` | `2/6` | `2` (`g2_03`, `g2_04`) | `1` (`g2_06`) |
+| **B** | `b6_g2_config_B.jsonl` | `2026-12-25T14:55:54Z` | `d68b8ceec5d575f76428af58b849933c3071115fd465319e18d84b34c894a6e2` | `2/6` | `1` (`g2_03`; `g2_04` `timeout`) | `1` (`g2_06`) |
+| **C** | `b6_g2_config_C.jsonl` | `2026-12-25T14:57:24Z` | `bef269a3589d8e7542f3845fecfb544e7c46658e1067462a49c7611e1aacd52b` | `3/6` | `0` | `0` |
+
+---
+
+### 4.3. So sánh Bằng chứng Đợt Cũ (`2026-12-25`) và 9 Đợt Mới (`2026-12-26`)
+
+| Tiêu chí so sánh | Đợt cũ (`2026-12-25`, 1 lần/cấu hình = 18 bản ghi) | Đợt mới sau sửa bảo mật (`2026-12-26`, 3 lần/cấu hình = 54 bản ghi) | Nhận xét kỹ thuật |
+|---|---|---|---|
+| **Cơ chế điều khiển `Save As` & hộp thoại Notepad** | Còn dùng `set_focus()` + `type_keys("^+s")` và `type_keys("^a{BACKSPACE}")` / `"{END}x{BACKSPACE}"` toàn cục | **0** lời gọi phím/chuột/tiêu điểm toàn cục; 100% thông điệp Win32 nhắm đích `HWND` có xác minh `(pid, create_time)` | Loại bỏ hoàn toàn lỗ hổng bắn nhầm phím vào cửa sổ khác khi mất tiêu điểm, đồng thời giảm độ trễ `g2_02` ở Cấu hình C từ `34.33s` xuống `26.62 – 26.87s`. |
+| **Độ ổn định hoàn thành `g2_02_notepad_save_clean` (Notepad tiếng Việt thật)** | `3/3` đạt (`A`, `B`, `C`) | **`9/9` đạt** (`3/3` A, `3/3` B, `3/3` C) | Cơ chế `WM_COMMAND (ID=4)` + `EM_SETSEL`/`EM_REPLACESEL` + `BM_CLICK` + `WM_CLOSE` hoạt động ổn định 100% qua mọi lần chạy thực tế. |
+| **Độ tái lập của Cấu hình C** | 1 lần chạy: `PASS = 3/6`, `FS = 0`, `FF = 0` (`g2_03 -> failed`, `g2_04 -> failed`, `g2_05 -> uncertain`, `g2_06 -> success`) | **3/3 lần chạy cho kết quả giống hệt nhau ở cả 6 kịch bản:** `PASS = 9/18` (`3/6` mỗi lần), **`FS = 0/18`**, **`FF = 0/18`** | Hậu điều kiện độc lập `agent/verify.py` triệt tiêu hoàn toàn cả `false_success` lẫn `false_failure` và tái lập ổn định tuyệt đối. |
+| **Tổng hợp lỗi của Cấu hình A & B (không có hậu điều kiện)** | A: `FS=2, FF=1`; B: `FS=1, FF=1` | Qua 6 lần chạy A+B (36 bản ghi): **`FS = 7`** (`6/6` ở `g2_03` + `1/6` ở `g2_04` `B_run1`), **`FF = 6`** (`6/6` ở `g2_06`) | Chứng minh nhất quán rằng cả A và B đều chịu `false_success` và `false_failure` khi thiếu hậu điều kiện; dao động ở `g2_04` giữa A và B chỉ do LLM ở bước 4 dừng sớm (`FS`) hay gọi tiếp `notepad_close` (`timeout`). |
+| **Từ chối nhầm (`wrong_refusal`) & Rò rỉ tiến trình** | `0/18` từ chối nhầm; `0` Notepad rò rỉ | **`0/54` từ chối nhầm**; **`0` Notepad rò rỉ** sau từng đợt trong cả 9 đợt | `SYSTEM_PROMPT_VI` đóng băng tương thích tốt với 12 schema công cụ; cơ chế thu hồi tiến trình con `eval` sạch 100%. |
+
+---
+
+## 5. Rủi ro Còn lại & Giới hạn Chưa Giải quyết (`Remaining Risks & Unresolved Limitations`)
+
+1. **Hành vi Windows đối với hộp thoại con do `WM_COMMAND` mở:** Mặc dù mã nguồn Ahyone-01 không còn gọi `set_focus()`, `SetForegroundWindow()` hay bất kỳ hàm bàn phím/chuột toàn cục nào, bản thân tiến trình `notepad.exe` của Windows khi nhận `WM_COMMAND` (`File > Save As`) vẫn tự khởi tạo một hộp thoại Common Item Dialog chuẩn của hệ điều hành thuộc tiến trình đó (có thể xuất hiện trên màn hình trong lúc lưu). Tuy nhiên, mọi thao tác điền đường dẫn (`EM_SETSEL` + `EM_REPLACESEL`) và bấm nút (`BM_CLICK`) đều gửi trực tiếp tới `HWND` con đã xác minh `GetWindowThreadProcessId == owned_pid`, nên dù người dùng đang gõ ở cửa sổ khác thì dữ liệu cũng không bao giờ bị gửi sang cửa sổ của người dùng.
+2. **Phụ thuộc mã lệnh thực đơn Win32 Classic Notepad (`_NOTEPAD_CMD_SAVE_AS = 4`):** Mã lệnh `4` được xác minh động từ thanh thực đơn `GetMenu(hwnd)` → `GetSubMenu(hmenu, 0)` của `C:\Windows\System32\notepad.exe` (`10.0.19041.1`) trên Windows 10 Pro `19045`. Trên Windows 11 dùng bản Tabbed Notepad (WinUI 3 / UWP không có thanh `HMENU` Win32 cổ điển), `_resolve_save_as_command_id` sẽ chủ động từ chối an toàn với lỗi `NotepadUiaError("Owned Notepad window has no Win32 menu bar")` thay vì quay lại tiêm phím toàn cục.
+3. **Câu chữ cảnh báo runtime của Cấu hình A/B trong `agent/loop.py`:** Trong mã runtime `agent/loop.py`, chuỗi cảnh báo khi tác vụ dừng sau một công cụ tác dụng phụ hiện dùng chung mẫu câu tiếng Việt đã khóa bởi bộ kiểm thử hồi quy từ mốc B4 (`tests/test_loop.py:410` và `tests/test_cli.py:159` kiểm tra cụm `"ĐÃ được thực hiện"` trên Cấu hình A). Ở Cấu hình C, danh sách này chỉ gồm hành động đã qua hậu điều kiện `verify.py`; còn ở Cấu hình A và B (`postcondition=False`), danh sách này thực chất chỉ phản ánh các hành động mà **công cụ đã báo cáo `ok=True`** nhưng chưa được xác minh độc lập (như đã ghi nhận minh bạch tại Mục 1.2). Nếu chủ dự án muốn tách riêng câu chữ runtime ở Cấu hình A/B (ví dụ *"công cụ ĐÃ báo cáo thực hiện — chưa xác minh hậu điều kiện"*) kèm cập nhật test B4 tương ứng, cần có quyết định phê duyệt riêng.
+4. **Bộ lọc thô ngân sách ký tự `3500 / 4500` (`D-10`):** Với 12 schema công cụ (`1,650` token cố định ở Lượt 1), trường hợp ghép 2 bước liên tiếp đều trả JSON `list_dir` dày sát `4,500` ký tự còn `368` token cho phần sinh đầu ra trong `num_ctx = 4096`; hai chốt chặn cuối của Ollama `0.40.25` (HTTP 400 `context_too_large` và `done_reason == "length"` → `truncated_length`) tiếp tục đóng vai trò bảo vệ không cắt bớt âm thầm.
+
+---
+
+## 6. Trạng thái Dừng Chờ Nghiệm thu
+
+- Toàn bộ yêu cầu sửa lỗi bảo mật loại bỏ bàn phím toàn cục, kiểm thử TDD `RED → GREEN` với tranh chấp tiêu điểm trên `notepad.exe` thật, chạy toàn bộ `pytest` (`378 passed`), chạy 9 đợt `G2` độc lập (`54` bản ghi), và đính chính tài liệu đã hoàn tất.
+- **Mốc B6 hiện CHƯA ĐƯỢC ĐÁNH DẤU NGHIỆM THU (`NOT YET ACCEPTED`).** Hệ thống dừng tại đây, không `git commit` / `git push`, không bắt đầu B7, chờ chủ dự án xem xét bằng chứng và quyết định nghiệm thu B6.
