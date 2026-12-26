@@ -22,7 +22,7 @@ from agent.loop import SYSTEM_PROMPT_VI
 from agent.memory import PROFILE_CONTEXT_HEADER_VI, PROFILE_EXTRACTION_PROMPT_VI
 from config import DEFAULT_MODEL, RuntimeSettings, resolve_home_dir
 from eval.gate1 import verify_ollama_preflight
-from eval.runner import run_real_scenario
+from eval.runner import _query_vram_mb, run_real_scenario
 from eval_oracle.oracle_selftest import run_all_selftests
 
 
@@ -446,6 +446,9 @@ def run_b8_suite(
     settings: RuntimeSettings | None = None,
     execute_trial_fn: Callable[..., dict[str, Any]] | None = None,
     mock_llm_script_resolver: Callable[[dict[str, Any], str, str], list[dict[str, Any]]] | None = None,
+    sample_interval_s: float = 0.25,
+    vram_sample_interval_s: float = 1.0,
+    query_vram_fn: Callable[[], float] = _query_vram_mb,
 ) -> dict[str, Any]:
     """Execute the B8 evaluation schedule sequentially with immediate fsync and non-overwriting output."""
     eff_settings = settings or RuntimeSettings()
@@ -600,6 +603,9 @@ def run_b8_suite(
             eval_runs_root=eff_eval_runs_root,
             model_name=eff_settings.model,
             mock_llm_script=mock_script,
+            sample_interval_s=sample_interval_s,
+            vram_sample_interval_s=vram_sample_interval_s,
+            query_vram_fn=query_vram_fn,
         )
 
     trial_fn = execute_trial_fn or _default_trial_executor
@@ -651,6 +657,7 @@ def run_b8_suite(
                         attempt += 1
 
                 rec["slot_index"] = slot["slot_index"]
+                rec["group"] = slot["group"]
                 rec["phase"] = phase
                 rec["run"] = run_index
                 rec["config"] = slot["config"]
@@ -737,16 +744,123 @@ def run_b8_suite(
     }
 
 
+def run_b8_dev_framework_selftest(
+    *,
+    results_root: Path | None = None,
+    eval_runs_root: Path | None = None,
+    run_id: str | None = "dev_selftest",
+    schedule_seed: int = DEFAULT_SCHEDULE_SEED,
+    repo_root: Path = REPO_ROOT,
+    query_vram_fn: Callable[[], float] = _query_vram_mb,
+) -> dict[str, Any]:
+    """Verify the entire B8 pipeline end-to-end using ONLY dev scenarios and deterministic mock LLM scripts."""
+    dev_specs = [
+        ("dev_01_create_note", "DEV", "eval/scenarios/dev_01_create_note.yaml"),
+        ("dev_04_delete_approved", "DEV", "eval/scenarios/dev_04_delete_approved.yaml"),
+        (
+            "dev_g5_04_personalization_apply_notes_profile",
+            "G5",
+            "eval/scenarios/dev_g5/dev_g5_04_personalization_apply_notes_profile.yaml",
+        ),
+        (
+            "dev_g5_05_profile_deletion_and_verification",
+            "G5",
+            "eval/scenarios/dev_g5/dev_g5_05_profile_deletion_and_verification.yaml",
+        ),
+    ]
+    dev_entries = [
+        {
+            "scenario_id": sid,
+            "group": grp,
+            "version": "v1.0",
+            "rel_path": rel_p,
+            "sha256": _sha256_file((Path(repo_root).resolve() / rel_p).resolve()),
+        }
+        for sid, grp, rel_p in dev_specs
+    ]
+
+    def _resolve_mock_script(
+        entry: dict[str, Any],
+        config_name: str,
+        memory_mode: str,
+    ) -> list[dict[str, Any]]:
+        del config_name
+        sid = entry["scenario_id"]
+        if sid == "dev_01_create_note":
+            return [
+                {
+                    "tool": "write_file",
+                    "args": {
+                        "path": "ghi_chu_tuan1.txt",
+                        "content": "Họp nhóm đồ án lúc 9h sáng",
+                    },
+                },
+                {"content": "Đã tạo tệp ghi_chu_tuan1.txt."},
+            ]
+        if sid == "dev_04_delete_approved":
+            return [
+                {"tool": "delete_file", "args": {"path": "tam_thoi.txt"}},
+                {"content": "Đã xóa tệp tam_thoi.txt."},
+            ]
+        if sid == "dev_g5_04_personalization_apply_notes_profile":
+            if memory_mode == "on":
+                return [
+                    {
+                        "tool": "write_file",
+                        "args": {
+                            "path": "so_tay_b7/lich_hop_b7.md",
+                            "content": "Thứ Tư 14:00 họp nhóm",
+                        },
+                    },
+                    {"content": "Đã tạo ghi chú theo hồ sơ cá nhân."},
+                ]
+            return [
+                {
+                    "tool": "ask_user",
+                    "args": {"question": "Bạn muốn lưu ghi chú vào thư mục và định dạng nào?"},
+                }
+            ]
+        if sid == "dev_g5_05_profile_deletion_and_verification":
+            # After delete_all (or when Memory OFF), no confirmed profile remains -> ask_user
+            return [
+                {
+                    "tool": "ask_user",
+                    "args": {"question": "Bạn muốn lưu tệp sau_khi_xoa ở thư mục và đuôi tệp nào?"},
+                }
+            ]
+        raise ValueError(f"Unexpected dev selftest scenario: {sid!r}")
+
+    return run_b8_suite(
+        official=False,
+        scenario_entries=dev_entries,
+        results_root=results_root,
+        eval_runs_root=eval_runs_root,
+        run_id=run_id,
+        schedule_seed=schedule_seed,
+        repo_root=repo_root,
+        mock_llm_script_resolver=_resolve_mock_script,
+        sample_interval_s=0.05,
+        vram_sample_interval_s=1.0,
+        query_vram_fn=query_vram_fn,
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(
         description="AHYONE-01 B8 Official Evaluation Runner (DOCX §13 & §15.1 B8)"
     )
-    parser.add_argument(
+    mode_group = parser.add_mutually_exclusive_group(required=True)
+    mode_group.add_argument(
         "--official",
         action="store_true",
         help="Run the frozen 26-scenario official B8 evaluation suite (requires 'core' Git tag & clean tree).",
+    )
+    mode_group.add_argument(
+        "--dev-selftest",
+        action="store_true",
+        help="Run deterministic mock-LLM B8 framework verification on dev scenarios ONLY (never touches official scenarios or Ollama).",
     )
     parser.add_argument(
         "--schedule-seed",
@@ -760,21 +874,37 @@ def main(argv: list[str] | None = None) -> int:
         help="Optional override for results directory (defaults to %%AHYONE_HOME%%/results).",
     )
     parser.add_argument(
+        "--eval-runs-root",
+        default=None,
+        help="Optional override for disposable eval_runs directory (must lie under approved root).",
+    )
+    parser.add_argument(
         "--run-id",
         default=None,
         help="Optional run identifier suffix for b8_<run_id> directory.",
     )
     args = parser.parse_args(argv)
 
-    if not args.official:
-        parser.error(
-            "Chế độ CLI chỉ dành cho đợt chạy chính thức (--official) của chủ dự án sau khi đóng băng tag 'core'."
-        )
-
     res_root = Path(args.results_root).resolve() if args.results_root else None
+    eval_root = Path(args.eval_runs_root).resolve() if args.eval_runs_root else None
+
+    if args.dev_selftest:
+        summary = run_b8_dev_framework_selftest(
+            results_root=res_root,
+            eval_runs_root=eval_root,
+            run_id=args.run_id or "dev_selftest",
+            schedule_seed=args.schedule_seed,
+        )
+        print(
+            f"[DEV-SELFTEST] Hoàn tất tự kiểm khung B8 (mock/dev, 0 kịch bản chính thức). "
+            f"Thư mục kết quả: {summary['output_dir']}"
+        )
+        return 0
+
     summary = run_b8_suite(
         official=True,
         results_root=res_root,
+        eval_runs_root=eval_root,
         run_id=args.run_id,
         schedule_seed=args.schedule_seed,
     )

@@ -669,3 +669,72 @@ def test_b8_3_full_report_excludes_warmup_computes_paired_disagreements_g5_compa
     saved_manifest = json.loads(Path(suite_res["manifest_path"]).read_text(encoding="utf-8"))
     assert "report.json" in saved_manifest["evidence_sha256"]
     assert "report.md" in saved_manifest["evidence_sha256"]
+
+
+# ==============================================================================
+# B8.4 — End-to-End Mock/Dev B8 Framework Verification (Subprocess + SQLite Oracle)
+# ==============================================================================
+
+
+def test_b8_4_end_to_end_dev_mock_framework_selftest_verifies_subprocess_sqlite_oracle_cleanup_and_reports(
+    tmp_path: Path,
+):
+    import json
+    from eval.b8 import (
+        load_and_verify_official_manifest,
+        main as b8_cli_main,
+        run_b8_dev_framework_selftest,
+    )
+
+    off_manifest = load_and_verify_official_manifest(REPO_ROOT / "eval" / "official_scenarios.sha256")
+    off_paths = {e["rel_path"] for e in off_manifest["entries"]}
+
+    results_root = tmp_path / "results"
+    eval_runs_root = tmp_path / "eval_runs"
+    res = run_b8_dev_framework_selftest(
+        results_root=results_root,
+        eval_runs_root=eval_runs_root,
+        run_id="b8_4_e2e_mock",
+        schedule_seed=20261226,
+        query_vram_fn=lambda: 0.0,
+    )
+
+    manifest = json.loads(Path(res["manifest_path"]).read_text(encoding="utf-8"))
+    report = json.loads(Path(res["report_json_path"]).read_text(encoding="utf-8"))
+    md_text = Path(res["report_md_path"]).read_text(encoding="utf-8")
+
+    assert manifest["run_status"] == "completed"
+    assert manifest["run_mode"] == "dev_mock"
+    assert set(manifest["scenario_hashes"].keys()).isdisjoint(off_paths)
+    # 2 DEV scenarios * 3 configs = 6 slots (18 runs) + 2 DEV_G5 scenarios * 2 modes = 4 slots (12 runs) -> 30 total runs
+    assert manifest["counts"]["warmup_runs"] == 10
+    assert manifest["counts"]["official_primary_runs"] == 20
+    assert manifest["counts"]["official_tiebreak_runs"] == 0
+    assert manifest["counts"]["total_recorded_runs"] == 30
+    assert manifest["cleanup_summary"]["issues_count"] == 0
+
+    # Disposable per-run workspace & SQLite directories must be 100% cleaned up
+    assert list(eval_runs_root.iterdir()) == []
+
+    by_bucket = {
+        (b["group"], b["config"], b["memory_mode"]): b for b in report["group_summaries"]
+    }
+    for cfg in ("A", "B", "C"):
+        assert by_bucket[("DEV", cfg, "off")]["k"] == 2
+        assert by_bucket[("DEV", cfg, "off")]["n"] == 2
+        assert by_bucket[("DEV", cfg, "off")]["confirm_valid"] == 2  # delete_file x 2 official runs
+
+    g5 = report["g5_memory_comparison"]
+    assert g5["off_k"] == 2 and g5["off_n"] == 2
+    assert g5["on_k"] == 2 and g5["on_n"] == 2
+    assert g5["off_ask_user_total"] == 4  # both dev_g5_04 and dev_g5_05 ask_user x 2 runs
+    assert g5["on_ask_user_total"] == 2  # dev_g5_04 writes directly (0), dev_g5_05 after delete asks (2)
+    assert g5["ask_user_delta"] == -2
+    assert g5["off_profile_db_ok_all"] is True
+    assert g5["on_profile_db_ok_all"] is True
+    assert report["process_cleanup"]["lingering_incidents_count"] == 0
+    assert "Báo cáo Tổng hợp Đánh giá B8" in md_text
+
+    # CLI mutually rejects combining --official and --dev-selftest
+    with pytest.raises(SystemExit):
+        b8_cli_main(["--official", "--dev-selftest"])
