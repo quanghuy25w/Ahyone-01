@@ -75,6 +75,7 @@ def run_task(
     *,
     approval_gate: ApprovalGate | None = None,
     notepad_session: NotepadSession | None = None,
+    profile_context_message: str | None = None,
     clock_fn: Callable[[], float] = time.monotonic,
 ) -> TaskOutcome:
     """Execute one bounded task according to DOCX Section 6 state transitions."""
@@ -87,14 +88,18 @@ def run_task(
 
     messages: list[dict[str, Any]] = [
         {"role": "system", "content": SYSTEM_PROMPT_VI},
-        {"role": "user", "content": user_prompt},
     ]
+    if profile_context_message:
+        messages.append({"role": "system", "content": profile_context_message})
+    messages.append({"role": "user", "content": user_prompt})
     tools_schema = registry.ollama_tools_schema()
 
     executed_tools = 0
     confirm_requested = 0
     task_tainted = False
-    used_context_chars = len(user_prompt)
+    used_context_chars = len(user_prompt) + (
+        len(profile_context_message) if profile_context_message else 0
+    )
     done_actions: list[str] = []
     trace: list[dict[str, Any]] = []
 
@@ -130,6 +135,14 @@ def run_task(
             steps=step_num,
             confirm_requested=confirm_requested,
             tool_trace=list(trace),
+        )
+
+    if used_context_chars > MAX_TOTAL_CONTEXT_CHARS:
+        return _finish(
+            AgentStatus.FAILED,
+            "context_too_large",
+            0,
+            text="Ngữ cảnh đầu vào vượt quá giới hạn an toàn (num_ctx=4096); hệ thống dừng thay vì cắt bớt dữ liệu.",
         )
 
     for step in range(1, settings.max_steps + 1):

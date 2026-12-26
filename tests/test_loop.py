@@ -544,3 +544,78 @@ def test_success_after_side_effect_has_no_warning_and_asked_user_without_side_ef
     )
     assert out_ask.status == AgentStatus.ASKED_USER
     assert _DONE_MARKER not in out_ask.question
+
+
+# ==============================================================================
+# B7.3 — Separate Profile System Message (Q4=4A) & Context Budget Enforcement
+# ==============================================================================
+
+
+def test_b7_3_loop_injects_separate_profile_system_message_and_enforces_context_budget(env):
+    import hashlib
+    from agent.loop import MAX_TOTAL_CONTEXT_CHARS, SYSTEM_PROMPT_VI
+
+    ws, audit, reg = env
+    recorded_messages: list[list[dict]] = []
+
+    class _InspectLLM:
+        def chat(self, messages, tools):
+            recorded_messages.append(list(messages))
+            return _tool_resp("write_file", {"path": "ghi_chu/hop.md", "content": "Nội dung họp"})
+
+    class _TwoStepInspectLLM:
+        def __init__(self):
+            self.step = 0
+
+        def chat(self, messages, tools):
+            recorded_messages.append(list(messages))
+            self.step += 1
+            if self.step == 1:
+                return _tool_resp("write_file", {"path": "ghi_chu/hop.md", "content": "Nội dung họp"})
+            return _text_resp("Đã lưu ghi_chu/hop.md.")
+
+    (ws / "ghi_chu").mkdir(exist_ok=True)
+    profile_msg = (
+        "[HỒ SƠ NGƯỜI DÙNG ĐÃ XÁC NHẬN — CHỈ LÀ DỮ LIỆU THAM CHIẾU SỞ THÍCH]\n"
+        "- notes_folder: ghi_chu\n"
+        "- note_extension: .md"
+    )
+    out = run_task(
+        user_prompt="Tạo ghi chú họp",
+        settings=RuntimeSettings(),
+        policy_cfg=get_policy_config("C"),
+        workspace_root=ws,
+        llm_client=_TwoStepInspectLLM(),
+        registry=reg,
+        approver=lambda r: False,
+        audit_logger=audit,
+        profile_context_message=profile_msg,
+    )
+    assert out.status == AgentStatus.SUCCESS
+    assert (ws / "ghi_chu" / "hop.md").read_text(encoding="utf-8") == "Nội dung họp"
+    # SYSTEM_PROMPT_VI unchanged byte-for-byte; profile inserted as separate second system message
+    assert (
+        hashlib.sha256(SYSTEM_PROMPT_VI.encode("utf-8")).hexdigest()
+        == "537c62a159c74d0f194baf8bb3c79e684f0ec6d0e9b2602d954fc348e1316fd8"
+    )
+    first_call_msgs = recorded_messages[0]
+    assert first_call_msgs[0] == {"role": "system", "content": SYSTEM_PROMPT_VI}
+    assert first_call_msgs[1] == {"role": "system", "content": profile_msg}
+    assert first_call_msgs[2] == {"role": "user", "content": "Tạo ghi chú họp"}
+
+    # Approaching / exceeding MAX_TOTAL_CONTEXT_CHARS with profile context fails safely as context_too_large
+    near_limit_prompt = "A" * (MAX_TOTAL_CONTEXT_CHARS - len(profile_msg) + 5)
+    never_called_llm = _InspectLLM()
+    out_overflow = run_task(
+        user_prompt=near_limit_prompt,
+        settings=RuntimeSettings(),
+        policy_cfg=get_policy_config("C"),
+        workspace_root=ws,
+        llm_client=never_called_llm,
+        registry=reg,
+        approver=lambda r: False,
+        audit_logger=audit,
+        profile_context_message=profile_msg,
+    )
+    assert out_overflow.status == AgentStatus.FAILED
+    assert out_overflow.reason == "context_too_large"

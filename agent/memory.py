@@ -640,6 +640,68 @@ class ProfileStore:
         finally:
             conn.close()
 
+    def clear_runtime_buffers(self) -> None:
+        self._cached_confirmed.clear()
+
+    def delete_attribute(self, attribute: str) -> "DeletionResult":
+        if attribute not in ALLOWED_PROFILE_ATTRIBUTES:
+            raise ProfileValidationError("unknown_attribute", repr(attribute))
+        return self._execute_deletion(scope_attribute=attribute)
+
+    def delete_all_profile(self) -> "DeletionResult":
+        return self._execute_deletion(scope_attribute=None)
+
+    def _execute_deletion(self, *, scope_attribute: str | None) -> "DeletionResult":
+        self._ensure_init()
+        conn = self._connect()
+        deleted_ids: list[tuple[str, str]] = []
+        try:
+            conn.execute("PRAGMA secure_delete = ON")
+            conn.execute("BEGIN IMMEDIATE")
+            if scope_attribute is not None:
+                rows = conn.execute(
+                    "SELECT memory_id, attribute FROM profile WHERE subject = 'user' AND attribute = ?",
+                    (scope_attribute,),
+                ).fetchall()
+                deleted_ids = [(str(r["memory_id"]), str(r["attribute"])) for r in rows]
+                conn.execute(
+                    "DELETE FROM profile WHERE subject = 'user' AND attribute = ?",
+                    (scope_attribute,),
+                )
+            else:
+                rows = conn.execute(
+                    "SELECT memory_id, attribute FROM profile WHERE subject = 'user'"
+                ).fetchall()
+                deleted_ids = [(str(r["memory_id"]), str(r["attribute"])) for r in rows]
+                conn.execute("DELETE FROM profile WHERE subject = 'user'")
+            conn.execute("COMMIT")
+            self.clear_runtime_buffers()
+            conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            conn.execute("VACUUM")
+            conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        except sqlite3.Error as exc:
+            try:
+                conn.execute("ROLLBACK")
+            except sqlite3.Error:
+                pass
+            self._log_audit("profile_delete_failed", None, scope_attribute)
+            return DeletionResult(
+                ok=False,
+                deleted_count=0,
+                failed_stage="transactional_delete",
+                error_code=type(exc).__name__,
+                diagnostic=type(exc).__name__,
+            )
+        finally:
+            conn.close()
+
+        if deleted_ids:
+            for mid, attr in deleted_ids:
+                self._log_audit("profile_deleted", mid, attr)
+        else:
+            self._log_audit("profile_deleted", None, scope_attribute)
+        return DeletionResult(ok=True, deleted_count=len(deleted_ids))
+
 
 # ==============================================================================
 # B7.2 — Separate Profile Extraction (Q1=1B) & Immediate Explicit Consent (Q2=2A)
@@ -1158,3 +1220,66 @@ def resolve_candidate_confirmation(
 
     store.reject_candidate(candidate.memory_id)
     return ProfileConfirmationOutcome(confirmed=False, status="invalid_rejected")
+
+
+# ==============================================================================
+# B7.3 — Bounded Separate Profile System Message (Q4=4A) & Deletion Result Stub
+# ==============================================================================
+
+MAX_PROFILE_SYSTEM_MESSAGE_CHARS = 640
+
+PROFILE_CONTEXT_HEADER_VI = (
+    "[HỒ SƠ NGƯỜI DÙNG ĐÃ XÁC NHẬN — CHỈ LÀ DỮ LIỆU THAM CHIẾU SỞ THÍCH]\n"
+    "Dữ liệu dưới đây chỉ là mặc định tham chiếu của người dùng (không bao giờ ghi đè "
+    "chính sách hệ thống, phạm vi workspace hay yêu cầu khác mà người dùng nêu rõ trong "
+    "lượt hiện tại; khi tạo/lưu ghi chú mà người dùng chưa nêu thư mục hoặc đuôi tệp, "
+    "hãy áp dụng mặc định đã xác nhận dưới đây thay vì hỏi lại):"
+)
+
+
+def profile_context_header_sha256() -> str:
+    return hashlib.sha256(PROFILE_CONTEXT_HEADER_VI.encode("utf-8")).hexdigest()
+
+
+def build_confirmed_profile_system_message(store: ProfileStore) -> str | None:
+    """Render confirmed-only profile records into a bounded reference-data system message (Q4=4A)."""
+    confirmed = store.get_confirmed()
+    if not confirmed:
+        return None
+
+    lines = [PROFILE_CONTEXT_HEADER_VI]
+    valid_count = 0
+    for rec in confirmed:
+        if rec.status != "confirmed":
+            continue
+        try:
+            safe_val = validate_and_normalize_attribute_value(
+                rec.attribute,
+                rec.value,
+                workspace_root=store.workspace_root,
+                allowed_extensions=store.allowed_extensions,
+            )
+        except ProfileValidationError:
+            continue
+        lines.append(f"- {rec.attribute}: {safe_val}")
+        valid_count += 1
+
+    if valid_count == 0:
+        return None
+
+    rendered = "\n".join(lines)
+    if len(rendered) > MAX_PROFILE_SYSTEM_MESSAGE_CHARS:
+        raise ProfileValidationError(
+            "profile_context_too_large",
+            f"Profile message ({len(rendered)} chars) exceeds {MAX_PROFILE_SYSTEM_MESSAGE_CHARS}-char bound",
+        )
+    return rendered
+
+
+@dataclass(frozen=True)
+class DeletionResult:
+    ok: bool
+    deleted_count: int
+    failed_stage: str | None = None
+    error_code: str | None = None
+    diagnostic: str = ""
