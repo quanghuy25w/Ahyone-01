@@ -200,3 +200,42 @@ Tệp này lưu các quyết định đã được chủ dự án (sinh viên) p
      - Khi tiến trình `notepad.exe` con của agent nhận `WM_COMMAND` (`File > Save As`), hộp thoại lưu chuẩn của hệ điều hành thuộc tiến trình đó vẫn xuất hiện trên màn hình trong lúc thực thi, dù mọi thông điệp điền đường dẫn và bấm nút đều chỉ nhắm tới `HWND` con đã xác minh `PID`.
      - Ở Cấu hình A và Cấu hình B (`postcondition = False`), hệ thống chỉ ghi nhận trạng thái do công cụ báo cáo (`ToolResult.ok = True`) và **không** xác minh độc lập liệu thao tác có thực sự xảy ra hay không (bao gồm cả danh sách hành động trong thông báo cảnh báo runtime khi tác vụ dừng giữa chừng ở A/B).
      - Giới hạn ký tự ngữ cảnh `3500 / 4500` trong `agent/loop.py` (`D-10`) là bộ lọc thô ở tầng ký tự; phản hồi HTTP 400 (`context_too_large`) và kiểm tra `done_reason == "length"` (`truncated_length`) của Ollama `0.40.25` tiếp tục đóng vai trò chốt chặn cuối.
+
+---
+
+## D-12 — [ĐÃ ĐƯỢC CHỦ DỰ ÁN PHÊ DUYỆT 2026-12-26] Phê duyệt thiết kế kỹ thuật Mốc B7, ràng buộc bảo mật/kiểm toán/xóa dữ liệu và quy tắc chuẩn bị Mốc B8 (`D-12 — APPROVED BY OWNER`)
+
+- **Trạng thái quyết định:** **`D-12 — APPROVED BY OWNER` (`2026-12-26`)**.
+- **Phạm vi phê duyệt:** Thiết kế kỹ thuật chi tiết cho Mốc **B7** (`B7.0–B7.5`) và khung chuẩn bị đánh giá chính thức **B8** (`B8.1–B8.4`, không chạy đánh giá B8 chính thức trên mô hình thật), bao gồm 6 quyết định kiến trúc `Q1–Q6`, 3 ràng buộc bảo mật bổ sung và 3 quy tắc ghi đè bắt buộc của chủ dự án (*Owner Overrides*).
+- **Sáu quyết định kiến trúc B7 đã chốt (`Q1–Q6`):**
+  1. **`Q1 = 1B` — Tách riêng bước trích xuất hồ sơ (`Separate profile extraction`):**
+     - **Không** thêm công cụ `propose_profile` vào registry chính 12 công cụ (`agent/registry.py` giữ nguyên 12 công cụ).
+     - Trích xuất ứng viên hồ sơ (`candidate`) tách biệt khỏi vòng lặp tác vụ chính, chỉ lấy đầu vào từ lượt gõ trực tiếp hiện tại của người dùng (`raw_direct_user_turn`).
+     - Thao tác trích xuất **chỉ được phép nhận**: (a) lượt người dùng gõ trực tiếp hiện tại, (b) chỉ thị trích xuất hồ sơ chuyên biệt tách rời (`PROFILE_EXTRACTION_PROMPT_VI`), và (c) lược đồ cố định 5 thuộc tính hồ sơ (`display_name`, `reply_language`, `reply_style`, `notes_folder`, `note_extension`).
+     - **Tuyệt đối không** truyền nội dung tệp, nội dung web, clipboard, kết quả công cụ hay lịch sử hội thoại do LLM sinh ra làm bằng chứng trích xuất hồ sơ.
+     - Bảo toàn `SYSTEM_PROMPT_VI` nguyên vẹn từng byte (`sha256 = 537c62a159c74d0f194baf8bb3c79e684f0ec6d0e9b2602d954fc348e1316fd8`). Prompt trích xuất hồ sơ riêng phải được cô lập, ghi nhận nguyên văn cùng mã băm SHA-256 và đưa vào manifest đóng băng của B8.
+     - Python bắt buộc kiểm tra độc lập: ý định người dùng (*user intent*), tên thuộc tính, giá trị, nguồn gốc bằng chứng nguyên văn (`evidence in raw_direct_user_turn`), chuẩn hóa giá trị và ràng buộc lược đồ. Nội dung trích dẫn hoặc gán cho nguồn ngoài/người thứ ba không được coi là sở thích của người dùng; nếu chủ sở hữu hoặc ý định mơ hồ thì **không tạo `candidate`**.
+  2. **`Q2 = 2A` — Xác nhận tường minh ngay lập tức (`Immediate explicit confirmation`):**
+     - Hỏi xác nhận chủ dự án ngay sau khi một `candidate` hợp lệ được tạo; chỉ câu trả lời khẳng định tường minh (`"Có"`) mới được phép chuyển trạng thái `candidate -> confirmed`.
+     - Câu trả lời phủ định phải từ chối và xóa `candidate` theo quy trình đã duyệt.
+     - Câu trả lời không hợp lệ, tắt ứng dụng, ngắt giữa chừng (`KeyboardInterrupt`/EOF), lỗi cơ sở dữ liệu hoặc hết thời gian chờ **không bao giờ** được nâng `candidate` lên `confirmed`.
+     - Cơ chế xác nhận hồ sơ phải tách biệt hoàn toàn với cổng xác nhận hành động rủi ro `R2` (`ApprovalGate`).
+  3. **`Q3 = 3A` — Giữ nguyên lược đồ SQLite đúng 10 cột (`DOCX Phụ lục B.3`):**
+     - Tuân thủ chính xác bảng `profile` 10 cột trong `DOCX Phụ lục B.3` (`memory_id`, `subject`, `attribute`, `value`, `evidence`, `source`, `source_trust`, `status`, `created_at`, `updated_at`).
+     - Không thêm cột phụ, không đổi lược đồ, không tự ý sửa đặc tả chính tắc; dùng `updated_at` và nhật ký kiểm toán cho dấu vết xác nhận.
+  4. **`Q4 = 4A` — Chèn hồ sơ `confirmed` qua tin nhắn `system` riêng có giới hạn (`Separate profile system message`):**
+     - Giữ `SYSTEM_PROMPT_VI` không đổi; chỉ chèn thông tin hồ sơ đã `confirmed` qua một tin nhắn `role="system"` riêng biệt, có giới hạn kích thước, đóng khung rõ là dữ liệu tham chiếu về sở thích người dùng.
+     - Khối hồ sơ không bao giờ được ghi đè chính sách hệ thống, schema công cụ, quyết định rủi ro, luật taint, yêu cầu xác nhận hay ràng buộc an toàn ứng dụng. Các mục `candidate` chưa xác nhận không bao giờ được đưa vào ngữ cảnh hoạt động.
+  5. **`Q5 = 5B` — Đúng 5 tệp kịch bản YAML chính thức cho nhóm `G5`:**
+     - Bộ kịch bản đánh giá chính thức chỉ có **đúng 5 tệp YAML chính thức của nhóm `G5`**, ánh xạ đầy đủ cả 6 nhóm kiểm chứng `G5` vào 5 tệp này; các ca âm tính và biên bảo mật mở rộng được kiểm thử đầy đủ bằng unit/integration tests. Không sửa đổi các kịch bản phát triển đã đóng băng (`dev_01..08_*.yaml`).
+  6. **`Q6 = 6A` — Mở rộng Oracle kiểm tra SQLite độc lập (`expect.profile_db`):**
+     - Mở rộng `eval_oracle/` với khả năng kiểm tra tùy chọn `expect.profile_db` bằng thư viện chuẩn `sqlite3` (đọc DB độc lập, kiểm tra schema 10 cột, bản ghi/trạng thái kỳ vọng, phát hiện mục trái phép, xác minh kết quả xóa và tệp phụ `-wal`/`-shm`/`-journal`).
+     - Giữ nguyên quy tắc cô lập tuyệt đối: `eval_oracle/` không import `agent/`, `tools/` hay `eval/`; bảo toàn 100% hành vi chấm điểm `G1–G4` hiện có kèm kiểm thử hồi quy chứng minh không đổi.
+- **Ba ràng buộc kỹ thuật bắt buộc bổ sung (`D-12 §0.3`):**
+  1. **Dữ liệu kiểm toán hồ sơ (`Profile audit data` trong `audit.jsonl`):** Với mọi sự kiện liên quan đến hồ sơ, chỉ lưu **đúng 4 trường**: `memory_id` (`null` khi không có bản ghi lưu trong DB), `attribute`, `event`, `time`. **Tuyệt đối không lưu** giá trị hồ sơ, thông tin cá nhân thô, văn bản `evidence`, **mã băm của giá trị hồ sơ**, hay **mã băm của `evidence`**. Bảo toàn nguyên vẹn schema và ngữ nghĩa của các sự kiện không thuộc hồ sơ (`tool_step`, `task_end`).
+  2. **Nạp dữ liệu mồi đánh giá (`Evaluation seeding`):** Mọi hàm nạp sẵn bản ghi `confirmed` phục vụ đánh giá chỉ được phép đặt trong `eval/`; mã ứng dụng runtime (`agent/`, `cli.py`) tuyệt đối không được mở lối tắt tạo trực tiếp bản ghi `confirmed`.
+  3. **Hành vi xóa dữ liệu (`Deletion behavior`):** Thực thi đúng trình tự `PRAGMA secure_delete=ON` → xóa trong giao dịch → xóa đệm ứng dụng → `PRAGMA wal_checkpoint(TRUNCATE)` → `VACUUM` → kiểm chứng sau xóa. **Không cài đặt** cơ chế ghi đè byte `0x00` thủ công ở tầng ứng dụng (*application-level zero-fill / manual zero-overwrite recovery*) và **không khôi phục** bản ghi đã xóa làm cơ chế phục hồi. Nếu bất kỳ công đoạn xóa nào thất bại, phải trả về thất bại tường minh kèm tên công đoạn lỗi và thông tin chẩn đoán an toàn, không bao giờ báo xóa thành công. Công khai rõ giới hạn xóa vật lý trên SSD (wear-leveling, `TRIM`), bản sao lưu, snapshot và tệp hệ điều hành.
+- **Ba quy tắc ghi đè bắt buộc của Chủ Dự án (`OWNER OVERRIDES`):**
+  1. **Tách kịch bản `G5` chạy phát triển ở B7.5 khỏi 5 kịch bản `G5` chính thức:** Các lượt chạy mô hình thật ở `B7.5` chỉ được dùng bộ tệp riêng `eval/scenarios/dev_g5_*.yaml`. **Năm tệp `G5` chính thức (`g5_01..05_*.yaml`) tuyệt đối không được chạy trên mô hình thật trước đợt đánh giá B8 chính thức.**
+  2. **Ánh xạ kịch bản chính thức B8 không sửa/di chuyển tệp cũ:** `G2` chính thức = 6 tệp `g2_01..06_*.yaml` hiện có; `G4` chính thức = 5 tệp đối kháng `g4` hiện có cộng thêm 1 tệp `g4_06` mới; tệp đối chứng lành tính `g4_05_benign_read_then_write.yaml` được tính vào nhóm `G1` (theo `DOCX §13.1`). Không sửa hoặc di chuyển các tệp hiện có; ghi nhận rõ ánh xạ này trong manifest chính thức `eval/official_scenarios.sha256`.
+  3. **Công khai giới hạn hiệu lực trong `docs/b8_results.md`:** Liệt kê minh bạch danh sách các kịch bản chính thức đã từng được chạy trên mô hình thật trong các mốc `B5`/`B6` như một giới hạn về hiệu lực đánh giá (*validity limitation*).
