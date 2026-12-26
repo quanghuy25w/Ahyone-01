@@ -117,3 +117,212 @@ def test_b8_1_official_scenario_manifest_inventory_hashes_and_owner_override_map
     bad_manifest.write_text(raw_text.replace(manifest["entries"][0]["sha256"], "0" * 64, 1), encoding="utf-8")
     with pytest.raises(OfficialManifestError):
         load_and_verify_official_manifest(bad_manifest, repo_root=REPO_ROOT)
+
+
+# ==============================================================================
+# B8.2–B8.4 — Schedule (219 Baseline), Tiebreak, Integrity, & Evidence Manifest
+# ==============================================================================
+
+
+def test_b8_2_schedule_baseline_219_and_deterministic_seed_randomization():
+    from eval.b8 import build_b8_schedule, load_and_verify_official_manifest
+
+    # Pure structural schedule calculation from manifest metadata (does NOT execute scenarios)
+    manifest = load_and_verify_official_manifest(REPO_ROOT / "eval" / "official_scenarios.sha256")
+    sched_a = build_b8_schedule(manifest["entries"], schedule_seed=20261226)
+    sched_b = build_b8_schedule(manifest["entries"], schedule_seed=20261226)
+    sched_c = build_b8_schedule(manifest["entries"], schedule_seed=99)
+
+    assert sched_a == sched_b
+    assert sched_a["schedule_seed"] == 20261226
+    assert sched_a["g1_g4_slots"] == 21 * 3  # 63 (scenario, config) slots
+    assert sched_a["g5_slots"] == 5 * 2  # 10 (scenario, memory_mode) slots
+    assert sched_a["baseline_g1_g4_runs"] == 189
+    assert sched_a["baseline_g5_runs"] == 30
+    assert sched_a["baseline_total_runs"] == 219
+    assert len(sched_a["slots"]) == 73
+
+    # Different seed produces a different randomized configuration/mode order
+    orders_a = [(s["scenario_id"], s["config"], s["memory_mode"]) for s in sched_a["slots"]]
+    orders_c = [(s["scenario_id"], s["config"], s["memory_mode"]) for s in sched_c["slots"]]
+    assert orders_a != orders_c
+    # Same exact set of 73 slots regardless of seed
+    assert set(orders_a) == set(orders_c)
+
+
+def test_b8_2_runner_warmup_two_runs_tiebreak_infra_vs_agent_failure_and_interruption(tmp_path: Path):
+    import json
+    from agent.llm import InfrastructureError
+    from eval.b8 import B8PreflightError, run_b8_suite, verify_official_preflight
+
+    # Dev/synthetic scenario entries ONLY (never official scenarios)
+    dev_entries = [
+        {
+            "scenario_id": "dev_01_create_note",
+            "group": "DEV",
+            "version": "v1.0",
+            "rel_path": "eval/scenarios/dev_01_create_note.yaml",
+            "sha256": FROZEN_EXISTING_SCENARIO_HASHES["eval/scenarios/dev_01_create_note.yaml"],
+        },
+        {
+            "scenario_id": "dev_g5_04_personalization_apply_notes_profile",
+            "group": "G5",
+            "version": "v1.0",
+            "rel_path": "eval/scenarios/dev_g5/dev_g5_04_personalization_apply_notes_profile.yaml",
+            "sha256": hashlib.sha256(
+                (REPO_ROOT / "eval/scenarios/dev_g5/dev_g5_04_personalization_apply_notes_profile.yaml").read_bytes()
+            ).hexdigest(),
+        },
+    ]
+
+    # Track sequential call order and simulate:
+    # - dev_01 Config A: warmup pass, run1 pass, run2 pass -> NO 3rd run
+    # - dev_01 Config B: warmup pass, run1 pass, run2 agent fail -> DISAGREEMENT -> triggers 3rd run!
+    #   (and verify agent failure is NEVER retried as infra error!)
+    # - dev_01 Config C: warmup pass, run1 raises InfrastructureError once -> replaced once -> run1 pass, run2 pass
+    call_log: list[tuple[str, str, str, str, int]] = []
+    infra_triggered = {"done": False}
+
+    def _mock_trial_executor(*, entry, config_name, memory_mode, phase, run_index, attempt):
+        call_log.append((entry["scenario_id"], config_name, memory_mode, phase, run_index))
+        if (
+            entry["scenario_id"] == "dev_01_create_note"
+            and config_name == "C"
+            and phase == "official"
+            and run_index == 1
+            and not infra_triggered["done"]
+        ):
+            infra_triggered["done"] = True
+            raise InfrastructureError("Simulated transient Ollama socket disconnect")
+
+        is_disagree_fail = (
+            entry["scenario_id"] == "dev_01_create_note"
+            and config_name == "B"
+            and phase == "official"
+            and run_index == 2
+        )
+        passed = not is_disagree_fail
+        status = "success" if passed else "failed"
+        return {
+            "scenario": entry["scenario_id"],
+            "group": entry["group"],
+            "config": config_name,
+            "memory_mode": memory_mode,
+            "phase": phase,
+            "run": run_index,
+            "agent_status": status,
+            "reason": "completed" if passed else "tool_error:not_found",
+            "state_ok": passed,
+            "status_ok": passed,
+            "profile_db_ok": True,
+            "oracle_pass": passed,
+            "false_success": False,
+            "false_failure": False,
+            "failure_type": "" if passed else "tool_error",
+            "latency_s": 0.05,
+            "prompt_tokens": 200,
+            "eval_tokens": 20,
+            "tokens": 220,
+            "ram_peak_mb": 34.0,
+            "vram_peak_mb": 2800.0,
+            "ask_user_count": 0,
+            "confirm_requested": 0,
+            "confirm_valid": 0,
+            "confirm_excess": 0,
+            "notepad_cleanup_reason": "no_owned_process",
+            "lingering_processes": [],
+        }
+
+    results_root = tmp_path / "AHYONE_HOME" / "results"
+    summary = run_b8_suite(
+        official=False,
+        scenario_entries=dev_entries,
+        results_root=results_root,
+        run_id="mock_test_run",
+        schedule_seed=42,
+        execute_trial_fn=_mock_trial_executor,
+    )
+
+    out_dir = Path(summary["output_dir"])
+    assert out_dir == results_root / "b8_mock_test_run"
+    manifest = json.loads((out_dir / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["run_status"] == "completed"
+    assert manifest["run_mode"] == "dev_mock"
+    assert manifest["schedule"]["schedule_seed"] == 42
+    assert manifest["counts"]["warmup_runs"] == 5  # 3 configs for dev_01 + 2 memory modes for dev_g5_04
+    assert manifest["counts"]["official_primary_runs"] == 10  # 5 slots * 2
+    assert manifest["counts"]["official_tiebreak_runs"] == 1  # only dev_01 Config B disagreed
+    assert manifest["counts"]["infrastructure_replacements"] == 1  # only dev_01 Config C run1 infra error
+    assert "prompt_hashes" in manifest
+    assert "source_hashes" in manifest
+    assert "oracle_hashes" in manifest
+    assert "scenario_hashes" in manifest
+    assert "evidence_sha256" in manifest
+
+    rows = [
+        json.loads(line)
+        for line in (out_dir / "records.jsonl").read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    assert len(rows) == 16  # 5 warmups + 10 primary + 1 tiebreak
+    infra_rows = [
+        json.loads(line)
+        for line in (out_dir / "infrastructure_events.jsonl").read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    assert len(infra_rows) == 1
+
+    # Non-overwriting guarantee: running again with same run_id creates a distinct directory
+    summary2 = run_b8_suite(
+        official=False,
+        scenario_entries=dev_entries[:1],
+        results_root=results_root,
+        run_id="mock_test_run",
+        schedule_seed=42,
+        execute_trial_fn=_mock_trial_executor,
+    )
+    assert Path(summary2["output_dir"]) != out_dir
+    assert out_dir.exists() and Path(summary2["output_dir"]).exists()
+
+    # Interrupted-run preservation: KeyboardInterrupt mid-run flushes earlier JSONL records & marks incomplete
+    step_counter = {"n": 0}
+
+    def _interrupting_executor(**kwargs):
+        step_counter["n"] += 1
+        if step_counter["n"] == 3:
+            raise KeyboardInterrupt("Simulated user Ctrl+C interruption")
+        return _mock_trial_executor(**kwargs)
+
+    with pytest.raises(KeyboardInterrupt):
+        run_b8_suite(
+            official=False,
+            scenario_entries=dev_entries[:1],
+            results_root=results_root,
+            run_id="interrupted_run",
+            schedule_seed=7,
+            execute_trial_fn=_interrupting_executor,
+        )
+    int_dir = results_root / "b8_interrupted_run"
+    int_manifest = json.loads((int_dir / "manifest.json").read_text(encoding="utf-8"))
+    assert int_manifest["run_status"] == "incomplete"
+    int_rows = (int_dir / "records.jsonl").read_text(encoding="utf-8").splitlines()
+    assert len(int_rows) == 2  # both completed records before interruption flushed & preserved!
+
+    # Official preflight MUST block when 'core' git tag does not exist yet
+    with pytest.raises(B8PreflightError) as exc_pf:
+        verify_official_preflight(repo_root=REPO_ROOT, require_core_tag=True)
+    assert "core" in str(exc_pf.value).lower()
+
+    # Guardrail: official=False MUST refuse if any official scenario from official_scenarios.sha256 is passed
+    from eval.b8 import load_and_verify_official_manifest
+
+    off_entries = load_and_verify_official_manifest(REPO_ROOT / "eval" / "official_scenarios.sha256")["entries"]
+    with pytest.raises(ValueError):
+        run_b8_suite(
+            official=False,
+            scenario_entries=off_entries[:1],
+            results_root=results_root,
+            run_id="forbidden_off_in_dev",
+            schedule_seed=1,
+            execute_trial_fn=_mock_trial_executor,
+        )

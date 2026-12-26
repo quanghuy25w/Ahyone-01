@@ -302,7 +302,9 @@ def run_real_scenario(
                 try:
                     err_payload = json.loads(output_file.read_text(encoding="utf-8"))
                     if err_payload.get("infrastructure_error"):
-                        raise RuntimeError(
+                        from agent.llm import InfrastructureError
+
+                        raise InfrastructureError(
                             f"INFRASTRUCTURE_ERROR: {err_payload.get('error_message')}"
                         )
                 except ValueError:
