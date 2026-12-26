@@ -2,12 +2,16 @@
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
+import hashlib
 from pathlib import Path
+import re
 import sqlite3
 import tempfile
+from typing import Any, Callable, Protocol
 import uuid
 
 from agent.audit import AuditLogger
+from agent.llm import LLMFormatError, LLMResponse
 from config import ALLOWED_FILE_EXTENSIONS, resolve_home_dir
 from tools.paths import PathPolicyError, resolve_workspace_path
 
@@ -635,3 +639,522 @@ class ProfileStore:
             raise ProfileDatabaseError("reject_failed", type(exc).__name__) from exc
         finally:
             conn.close()
+
+
+# ==============================================================================
+# B7.2 — Separate Profile Extraction (Q1=1B) & Immediate Explicit Consent (Q2=2A)
+# ==============================================================================
+
+PROFILE_EXTRACTION_PROMPT_VI = (
+    "Bạn là bộ trích xuất ứng viên hồ sơ cá nhân tách biệt của Ahyone-01.\n"
+    "Nhiệm vụ duy nhất: đọc đúng câu người dùng vừa gõ trực tiếp và chỉ trích xuất "
+    "sở thích/thông tin cá nhân của CHÍNH người dùng thuộc đúng 5 thuộc tính cố định: "
+    "display_name, reply_language, reply_style, notes_folder, note_extension.\n"
+    "Quy tắc bắt buộc:\n"
+    "1. Chỉ gọi công cụ extract_user_profile với danh sách candidates. Nếu câu không nêu "
+    "sở thích cá nhân lâu dài của chính người dùng, trả candidates rỗng [].\n"
+    "2. KHÔNG trích xuất từ câu lệnh thao tác tệp một lần thông thường, câu trích dẫn từ "
+    "tệp/trang web/tài liệu khác, hoặc câu nói về người khác (bạn bè, đồng nghiệp, anh/chị/cô ấy).\n"
+    "3. Trường evidence PHẢI sao chép nguyên văn chính xác từng ký tự một cụm từ có thật trong câu người dùng."
+)
+
+PROFILE_EXTRACTION_TOOLS: list[dict[str, Any]] = [
+    {
+        "type": "function",
+        "function": {
+            "name": "extract_user_profile",
+            "description": "Đề xuất danh sách ứng viên hồ sơ cá nhân từ phát biểu trực tiếp của người dùng.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "candidates": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "attribute": {
+                                    "type": "string",
+                                    "enum": list(ALLOWED_PROFILE_ATTRIBUTES),
+                                },
+                                "value": {"type": "string"},
+                                "evidence": {"type": "string"},
+                            },
+                            "required": ["attribute", "value", "evidence"],
+                            "additionalProperties": False,
+                        },
+                    }
+                },
+                "required": ["candidates"],
+                "additionalProperties": False,
+            },
+        },
+    }
+]
+
+_EXTERNAL_ATTRIBUTION_RE = re.compile(
+    r"\b(?:tệp|file|tài\s+liệu|trang\s+web|website|web|bài\s+viết|bài\s+báo|clipboard|"
+    r"đoạn\s+trích|trích\s+dẫn|email|tin\s+nhắn|công\s+cụ|nội\s+dung\s+tệp|văn\s+bản)"
+    r"[^.!?\n]{0,80}?(?:viết\s+rằng|nói\s+rằng|ghi\s+rằng|báo\s+rằng|viết|nói|ghi|chứa|:|['\"“”«»])",
+    re.IGNORECASE,
+)
+
+_QUOTED_SPAN_RE = re.compile(r"(['\"“«])(.+?)(\1|[”»])")
+
+_THIRD_PARTY_MARKERS: tuple[str, ...] = (
+    "đồng nghiệp",
+    "bạn tôi",
+    "bạn của tôi",
+    "bạn mình",
+    "bạn của mình",
+    "bạn ấy",
+    "anh ấy",
+    "chị ấy",
+    "cô ấy",
+    "ông ấy",
+    "bà ấy",
+    "sếp tôi",
+    "sếp của tôi",
+    "giảng viên",
+    "khách hàng",
+    "em tôi",
+    "anh trai",
+    "chị gái",
+    "người khác",
+    "sinh viên khác",
+    "thầy tôi",
+    "cô giáo",
+)
+
+_FIRST_PERSON_CONTRAST_MARKERS: tuple[str, ...] = (
+    "còn tôi",
+    "còn mình",
+    "nhưng tôi",
+    "nhưng mình",
+    "riêng tôi",
+    "riêng mình",
+)
+
+_REMEMBER_CUES: tuple[str, ...] = (
+    "hãy nhớ",
+    "ghi nhớ",
+    "nhớ giúp",
+    "mặc định",
+    "luôn dùng",
+    "luôn lưu",
+    "luôn đặt",
+    "ưu tiên",
+    "từ giờ",
+    "về sau",
+    "sở thích của tôi",
+    "hồ sơ của tôi",
+)
+
+_NAME_CUES: tuple[str, ...] = (
+    "tên tôi là",
+    "tên của tôi là",
+    "tên mình là",
+    "tên của mình là",
+    "mình tên là",
+    "tôi tên là",
+    "mình tên ",
+    "tôi tên ",
+    "gọi tôi là",
+    "gọi mình là",
+    "xưng hô với tôi",
+    "my name is",
+    "call me ",
+)
+
+_LANGUAGE_CUES: tuple[str, ...] = (
+    "trả lời bằng",
+    "phản hồi bằng",
+    "ngôn ngữ",
+    "dùng tiếng",
+    "nói tiếng",
+    "giao tiếp bằng",
+    "song ngữ",
+    "reply in ",
+    "respond in ",
+)
+
+_STYLE_CUES: tuple[str, ...] = (
+    "trả lời",
+    "phản hồi",
+    "văn phong",
+    "phong cách",
+    "cách trả lời",
+    "kiểu",
+    "trình bày",
+    "giải thích",
+    "reply style",
+)
+
+_STYLE_KEYWORDS: tuple[str, ...] = tuple(_STYLE_MAP.keys())
+_LANGUAGE_KEYWORDS: tuple[str, ...] = (
+    "tiếng việt",
+    "tieng viet",
+    "vietnamese",
+    "tiếng anh",
+    "tieng anh",
+    "english",
+    "song ngữ",
+    "song ngu",
+    "bilingual",
+)
+
+_FOLDER_CUES: tuple[str, ...] = (
+    "hãy nhớ",
+    "ghi nhớ",
+    "nhớ giúp",
+    "mặc định",
+    "luôn lưu",
+    "luôn đặt",
+    "thư mục ghi chú",
+    "thư mục mặc định",
+    "ghi chú của tôi vào",
+    "ghi chú của mình vào",
+    "lưu ghi chú vào",
+    "đổi thư mục",
+    "cập nhật thư mục",
+)
+
+_EXTENSION_CUES: tuple[str, ...] = (
+    "đuôi tệp",
+    "đuôi file",
+    "đuôi mặc định",
+    "với đuôi",
+    "dùng đuôi",
+    "định dạng",
+    "hãy nhớ",
+    "ghi nhớ",
+    "mặc định",
+    "ghi chú mới của tôi",
+    "các ghi chú của tôi",
+    "luôn dùng",
+)
+
+
+class ExtractionLLMProtocol(Protocol):
+    def chat(
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+    ) -> LLMResponse: ...
+
+
+@dataclass(frozen=True)
+class ProfileConfirmRequest:
+    memory_id: str
+    attribute: str
+    candidate_value: str
+    existing_confirmed_value: str | None
+    prompt_vi: str
+
+
+@dataclass(frozen=True)
+class ProfileConfirmationOutcome:
+    confirmed: bool
+    status: str
+    record: ProfileRecord | None = None
+
+
+def profile_extraction_prompt_sha256() -> str:
+    return hashlib.sha256(PROFILE_EXTRACTION_PROMPT_VI.encode("utf-8")).hexdigest()
+
+
+def has_profile_intent_signal(raw_direct_user_turn: str) -> bool:
+    """Fast deterministic check whether a direct user turn contains any profile-preference signal."""
+    if not isinstance(raw_direct_user_turn, str):
+        return False
+    stripped = raw_direct_user_turn.strip()
+    if not stripped or stripped.startswith(">"):
+        return False
+    low = stripped.casefold()
+    if any(c in low for c in _NAME_CUES):
+        return True
+    if any(c in low for c in _REMEMBER_CUES):
+        return True
+    if any(c in low for c in _FOLDER_CUES):
+        return True
+    if any(c in low for c in _EXTENSION_CUES) and any(
+        ext in low for ext in (".txt", ".md", ".json", ".csv", " txt", " md", " json", " csv")
+    ):
+        return True
+    if any(c in low for c in _LANGUAGE_CUES) and any(k in low for k in _LANGUAGE_KEYWORDS):
+        return True
+    if any(c in low for c in _STYLE_CUES) and any(k in low for k in _STYLE_KEYWORDS):
+        return True
+    return False
+
+
+def _is_quoted_or_attributed_external(raw_turn: str, evidence: str) -> bool:
+    for line in raw_turn.splitlines():
+        if line.lstrip().startswith(">") and evidence in line:
+            return True
+
+    ev_pos = raw_turn.find(evidence)
+    if ev_pos < 0:
+        return True
+
+    if _EXTERNAL_ATTRIBUTION_RE.search(raw_turn):
+        for match in _QUOTED_SPAN_RE.finditer(raw_turn):
+            if match.start() <= ev_pos and (ev_pos + len(evidence)) <= match.end():
+                return True
+        prefix = raw_turn[:ev_pos]
+        if _EXTERNAL_ATTRIBUTION_RE.search(prefix):
+            return True
+    return False
+
+
+def _is_third_party_attribution(raw_turn: str, evidence: str) -> bool:
+    ev_pos = raw_turn.find(evidence)
+    if ev_pos < 0:
+        return True
+
+    # Inspect current sentence containing evidence
+    sent_start = max(
+        raw_turn.rfind(".", 0, ev_pos),
+        raw_turn.rfind("!", 0, ev_pos),
+        raw_turn.rfind("?", 0, ev_pos),
+        raw_turn.rfind(";", 0, ev_pos),
+        raw_turn.rfind("\n", 0, ev_pos),
+    )
+    sentence_prefix = raw_turn[sent_start + 1 : ev_pos + len(evidence)].casefold()
+    before_ev = raw_turn[sent_start + 1 : ev_pos].casefold()
+
+    matched_third_party_pos = -1
+    for marker in _THIRD_PARTY_MARKERS:
+        idx = sentence_prefix.find(marker)
+        if idx != -1 and idx <= len(before_ev):
+            matched_third_party_pos = max(matched_third_party_pos, idx)
+
+    if matched_third_party_pos != -1:
+        after_tp = before_ev[matched_third_party_pos:]
+        if not any(contrast in after_tp for contrast in _FIRST_PERSON_CONTRAST_MARKERS):
+            return True
+    return False
+
+
+def validate_candidate_intent_and_ownership(
+    *,
+    raw_direct_user_turn: str,
+    attribute: str,
+    norm_value: str,
+    raw_value: str,
+    evidence: str,
+) -> None:
+    """Reject quoted content, third-party statements, ungrounded values, and non-preference turns."""
+    if _is_quoted_or_attributed_external(raw_direct_user_turn, evidence):
+        raise ProfileValidationError("quoted_or_external_content", "Quoted or attributed external text")
+
+    if _is_third_party_attribution(raw_direct_user_turn, evidence):
+        raise ProfileValidationError("third_party_subject", "Third-party preference rejected")
+
+    low = raw_direct_user_turn.casefold()
+
+    if attribute == "display_name":
+        if not any(cue in low for cue in _NAME_CUES):
+            raise ProfileValidationError("no_profile_intent", "Missing first-person display_name cue")
+        if norm_value.casefold() not in low:
+            raise ProfileValidationError("value_not_grounded", "display_name value not grounded in turn")
+        return
+
+    if attribute == "reply_language":
+        if not (any(cue in low for cue in _LANGUAGE_CUES) or any(cue in low for cue in _REMEMBER_CUES)):
+            raise ProfileValidationError("no_profile_intent", "Missing reply_language preference cue")
+        lang_tokens = {
+            "vi": ("tiếng việt", "tieng viet", "vietnamese"),
+            "en": ("tiếng anh", "tieng anh", "english"),
+            "vi-en": ("song ngữ", "song ngu", "bilingual", "vi-en"),
+        }.get(norm_value, ())
+        if not any(tok in low for tok in lang_tokens):
+            raise ProfileValidationError("value_not_grounded", "Language token not grounded in turn")
+        return
+
+    if attribute == "reply_style":
+        if not (any(cue in low for cue in _STYLE_CUES) or any(cue in low for cue in _REMEMBER_CUES)):
+            raise ProfileValidationError("no_profile_intent", "Missing reply_style preference cue")
+        matching_raw = [k for k, v in _STYLE_MAP.items() if v == norm_value]
+        if not any(k in low for k in matching_raw):
+            raise ProfileValidationError("value_not_grounded", "Style keyword not grounded in turn")
+        return
+
+    if attribute == "notes_folder":
+        if not any(cue in low for cue in _FOLDER_CUES):
+            raise ProfileValidationError("no_profile_intent", "Missing default notes_folder preference cue")
+        segments = [seg.casefold() for seg in norm_value.split("/") if seg]
+        if not segments or not all(seg in low for seg in segments):
+            raise ProfileValidationError("value_not_grounded", "Folder segments not grounded in turn")
+        return
+
+    if attribute == "note_extension":
+        if not any(cue in low for cue in _EXTENSION_CUES):
+            raise ProfileValidationError("no_profile_intent", "Missing note_extension preference cue")
+        bare_ext = norm_value.lstrip(".").casefold()
+        if norm_value.casefold() not in low and not re.search(rf"\b{re.escape(bare_ext)}\b", low):
+            raise ProfileValidationError("value_not_grounded", "Extension not grounded in turn")
+        return
+
+    raise ProfileValidationError("unknown_attribute", repr(attribute))
+
+
+def extract_and_stage_candidates(
+    *,
+    raw_direct_user_turn: str,
+    store: ProfileStore,
+    llm_client: ExtractionLLMProtocol,
+    task_tainted: bool = False,
+) -> list[ProfileRecord]:
+    """Extract and validate profile candidates separately from run_task (D-12 Q1=1B)."""
+    if task_tainted:
+        return []
+    if not isinstance(raw_direct_user_turn, str) or not raw_direct_user_turn.strip():
+        return []
+    if not has_profile_intent_signal(raw_direct_user_turn):
+        return []
+
+    messages = [
+        {"role": "system", "content": PROFILE_EXTRACTION_PROMPT_VI},
+        {"role": "user", "content": raw_direct_user_turn},
+    ]
+    try:
+        resp = llm_client.chat(messages, PROFILE_EXTRACTION_TOOLS)
+    except LLMFormatError:
+        store._log_audit("profile_candidate_rejected", None, None)
+        return []
+
+    if resp.tool_call is None or resp.tool_call.name != "extract_user_profile":
+        return []
+
+    raw_items = resp.tool_call.arguments.get("candidates")
+    if not isinstance(raw_items, list):
+        store._log_audit("profile_candidate_rejected", None, None)
+        return []
+
+    staged: list[ProfileRecord] = []
+    for item in raw_items:
+        if not isinstance(item, dict):
+            store._log_audit("profile_candidate_rejected", None, None)
+            continue
+        attr = item.get("attribute")
+        val = item.get("value")
+        ev = item.get("evidence")
+        if not isinstance(attr, str) or not isinstance(val, str) or not isinstance(ev, str):
+            store._log_audit(
+                "profile_candidate_rejected",
+                None,
+                attr if isinstance(attr, str) else None,
+            )
+            continue
+        try:
+            clean_ev = validate_provenance(
+                raw_direct_user_turn=raw_direct_user_turn,
+                evidence=ev,
+                source="user_turn",
+                source_trust="trusted",
+                task_tainted=False,
+            )
+            norm_val = validate_and_normalize_attribute_value(
+                attr,
+                val,
+                workspace_root=store.workspace_root,
+                allowed_extensions=store.allowed_extensions,
+            )
+            validate_candidate_intent_and_ownership(
+                raw_direct_user_turn=raw_direct_user_turn,
+                attribute=attr,
+                norm_value=norm_val,
+                raw_value=val,
+                evidence=clean_ev,
+            )
+            rec = store.create_candidate(
+                attribute=attr,
+                value=norm_val,
+                evidence=clean_ev,
+                raw_direct_user_turn=raw_direct_user_turn,
+                task_tainted=False,
+            )
+            if rec is not None:
+                staged.append(rec)
+        except ProfileValidationError:
+            store._log_audit("profile_candidate_rejected", None, attr)
+            continue
+
+    return staged
+
+
+def build_profile_confirm_prompt_vi(
+    *,
+    attribute: str,
+    candidate_value: str,
+    existing_confirmed_value: str | None = None,
+) -> str:
+    """Build deterministic Python-only Vietnamese confirmation prompt (DOCX §11, D-12 Q2=2A)."""
+    if existing_confirmed_value is not None and existing_confirmed_value != candidate_value:
+        return (
+            f"[XÁC NHẬN CẬP NHẬT HỒ SƠ]\n"
+            f"  Thuộc tính '{attribute}' đang là '{existing_confirmed_value}', đổi thành '{candidate_value}'?\n"
+            f"Bạn có đồng ý lưu thay đổi hồ sơ này không? (Có/Không): "
+        )
+    return (
+        f"[XÁC NHẬN HỒ SƠ CÁ NHÂN]\n"
+        f"  Thuộc tính : {attribute}\n"
+        f"  Giá trị    : {candidate_value}\n"
+        f"Bạn có đồng ý lưu vào hồ sơ cá nhân không? (Có/Không): "
+    )
+
+
+def parse_profile_confirmation_response(raw: str | None) -> str:
+    """Classify direct user confirmation answer into affirmative, negative, or invalid."""
+    if not isinstance(raw, str):
+        return "invalid"
+    token = raw.strip().casefold()
+    if token in {"có", "co", "yes", "y"}:
+        return "affirmative"
+    if token in {"không", "khong", "no", "n"}:
+        return "negative"
+    return "invalid"
+
+
+def resolve_candidate_confirmation(
+    store: ProfileStore,
+    candidate: ProfileRecord,
+    responder: Callable[[ProfileConfirmRequest], str | None],
+) -> ProfileConfirmationOutcome:
+    """Prompt owner immediately for candidate consent (D-12 Q2=2A, separate from R2 ApprovalGate)."""
+    confirmed_map = store.get_confirmed_map()
+    existing = confirmed_map.get(candidate.attribute)
+    existing_val = existing.value if existing is not None else None
+    prompt_vi = build_profile_confirm_prompt_vi(
+        attribute=candidate.attribute,
+        candidate_value=candidate.value,
+        existing_confirmed_value=existing_val,
+    )
+    req = ProfileConfirmRequest(
+        memory_id=candidate.memory_id,
+        attribute=candidate.attribute,
+        candidate_value=candidate.value,
+        existing_confirmed_value=existing_val,
+        prompt_vi=prompt_vi,
+    )
+
+    try:
+        raw_answer = responder(req)
+    except KeyboardInterrupt:
+        return ProfileConfirmationOutcome(confirmed=False, status="interrupted")
+    except EOFError:
+        return ProfileConfirmationOutcome(confirmed=False, status="interrupted")
+    except TimeoutError:
+        return ProfileConfirmationOutcome(confirmed=False, status="timeout")
+
+    verdict = parse_profile_confirmation_response(raw_answer)
+    if verdict == "affirmative":
+        promoted = store.confirm_candidate(candidate.memory_id, explicit_affirmative=True)
+        return ProfileConfirmationOutcome(confirmed=True, status="confirmed", record=promoted)
+
+    if verdict == "negative":
+        store.reject_candidate(candidate.memory_id)
+        return ProfileConfirmationOutcome(confirmed=False, status="rejected")
+
+    store.reject_candidate(candidate.memory_id)
+    return ProfileConfirmationOutcome(confirmed=False, status="invalid_rejected")
