@@ -145,3 +145,16 @@ tests/test_b8.py::test_b8_preflight_consumes_oracle_selftest_dict_and_preserves_
 
 1. Kiểm tra và xử lý thay đổi chưa stage trong `requirements.txt` (theo `AGENTS.md §10`, `requirements.txt` chỉ giữ 5 thư viện trực tiếp và bản chụp đầy đủ nằm ở `requirements-lock.txt`) để đảm bảo `git status --short` hoàn toàn rỗng.
 2. Sau khi rà soát commit bản vá này và xác nhận cây Git sạch, cập nhật tag `core` có chủ đích lên `HEAD` mới rồi mới chạy lệnh đánh giá chính thức `.\.venv\Scripts\python.exe -m eval.b8 --official`.
+
+
+---
+
+## Phụ lục Kiểm toán Độc lập B1–B8 (Cập nhật ngày 2026-12-28 — Không sửa đổi kết quả lịch sử ở trên)
+
+- **Phân biệt kết quả:** Nội dung phía trên là báo cáo sửa lỗi preflight lịch sử (`ee46bb9`); mục này ghi nhận kết quả tái xác minh hồi quy ngày `2026-12-28`.
+- **Commit SHA được kiểm toán:** `77ff323b8d378a006c4d7dccf77ecf2a06b2fdf8` (nhánh `main`; thẻ `core` tại `555cd0180db2ca80dffe28fc11f6c6e15d8f1f26`).
+- **Lệnh xác minh thực tế & Thời gian chạy:**
+  1. `.\.venv\Scripts\python.exe -m eval_oracle.oracle_selftest` (`2026-12-28 15:01:13.178 +07:00`, `1.94s`, mã thoát `0`): `10/10 passed`, `0 failed`.
+  2. `.\.venv\Scripts\python.exe -m pytest tests/test_b8.py -v` (`2026-12-28 15:11:53 +07:00`, `19.54s`, mã thoát `0`): `7/7 passed` (bao gồm `test_b8_preflight_consumes_oracle_selftest_dict_and_preserves_failure_diagnostics`).
+- **Tham chiếu bằng chứng:** `docs/final_check.md` (Mục 3, Mục 4, Mục 7).
+- **Hạng mục không chạy (`NOT RUN`):** `python -m eval.b8 --official` — `NOT RUN`.

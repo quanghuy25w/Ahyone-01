@@ -26,3 +26,18 @@
 - Kiểm thử mục tiêu: `.\.venv\Scripts\python.exe -m pytest tests/test_b8.py -v` → **`3 passed in 0.90s`** (mã thoát `0`).
 - Kiểm tra CLI: `.\.venv\Scripts\python.exe -m eval.b8 --help` → hiển thị đúng giao diện dòng lệnh `--official` (mã thoát `0`).
 - Kiểm thử toàn bộ trên Windows: `.\.venv\Scripts\python.exe -m pytest -v` → **`402 passed in 98.96s`** (mã thoát `0`).
+
+
+---
+
+## Phụ lục Kiểm toán Độc lập B1–B8 (Cập nhật ngày 2026-12-28 — Không sửa đổi kết quả lịch sử ở trên)
+
+- **Phân biệt kết quả:** Nội dung phía trên là báo cáo lịch sử gốc của Mốc B8.2; mục này bổ sung kết quả tái xác minh ngày `2026-12-28`.
+- **Commit SHA được kiểm toán:** `77ff323b8d378a006c4d7dccf77ecf2a06b2fdf8` (nhánh `main`; thẻ `core` tại `555cd0180db2ca80dffe28fc11f6c6e15d8f1f26`).
+- **Lệnh xác minh thực tế & Thời gian chạy:**
+  1. `.\.venv\Scripts\python.exe -m pytest -v` (3 lần tuần tự độc lập ngày `2026-12-28`, `14:54:03`–`15:00:11 +07:00`): cả 3 lần đạt `406 passed`, `0 failed`, `0 skipped` (`60.93s`, `59.13s`, `59.61s`, mã thoát `0`).
+  2. `.\.venv\Scripts\python.exe -m eval.b8 --dev-selftest --results-root "C:\Users\HuyNguyen\.gemini\antigravity\brain\add014d2-9f55-4a26-a6e6-6688f7828f31\scratch\b8_dev_selftest_results" --eval-runs-root "$env:TEMP\ahyone_audit_b8_eval_runs" --run-id audit_20261228`
+     - Thời điểm: `2026-12-28 15:01:15.148 +07:00` → `15:01:33.621 +07:00` (`18.474s` wall-clock, `18.072s` trong manifest, mã thoát `0`).
+     - Kết quả: `30/30` lượt chạy mock/dev hoàn tất sạch (`10` warmup + `20/20` lượt chính đạt `oracle_pass=True`, `0` lỗi dọn dẹp, `0` kịch bản chính thức bị chạm tới).
+- **Tham chiếu bằng chứng:** `docs/final_check.md` (Mục 2, Mục 4, Mục 7).
+- **Hạng mục không chạy (`NOT RUN`):** `python -m eval.b8 --official` — `NOT RUN` (bị cấm thực thi trong kiểm toán).

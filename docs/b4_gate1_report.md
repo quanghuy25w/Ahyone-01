@@ -159,3 +159,18 @@ Căn cứ kết quả `23/24` đạt đầy đủ cả 5 tiêu chí kỹ thuật
 1. **Thiên hướng hỏi lại thận trọng (`ask_user`) khi thiếu ngữ cảnh thư mục:** Như ghi nhận ở Lượt `08`, mô hình 4B ở chế độ `temperature=0.0` đôi khi gọi `ask_user` để hỏi xác nhận sự tồn tại của tệp nguồn trước khi gọi `move_file` (`1/24` lượt).
 2. **Phụ thuộc vào cấu hình kho mô hình của Ollama Desktop:** Mô hình hiện nằm tại `C:\Users\HuyNguyen\.ollama\models` (theo cấu hình SQLite của Ollama Desktop, `D-03`), trong khi biến môi trường User của Windows vẫn giữ giá trị cũ `OLLAMA_MODELS=D:\downloads\Ollama\Models`; vì vậy khi chạy đánh giá cần bật qua ứng dụng **Ollama Desktop**.
 3. **Phạm vi thẩm quyền ngưỡng `D-05`:** Ngưỡng `>= 20/24` là tiêu chí nghiệm thu kỹ thuật của dự án do chủ dự án phê duyệt, không tuyên bố là chuẩn học thuật do giảng viên hướng dẫn ban hành.
+
+
+---
+
+## Phụ lục Kiểm toán Độc lập B1–B8 (Cập nhật ngày 2026-12-28 — Không sửa đổi kết quả lịch sử ở trên)
+
+- **Phân biệt kết quả:** Toàn bộ số liệu Gate 1 phía trên là bằng chứng lịch sử gốc của Mốc B4; mục này ghi nhận kết quả kiểm toán tái xác minh ngày `2026-12-28`.
+- **Commit SHA được kiểm toán:** `77ff323b8d378a006c4d7dccf77ecf2a06b2fdf8` (nhánh `main`; thẻ `core` tại `555cd0180db2ca80dffe28fc11f6c6e15d8f1f26`).
+- **Lệnh xác minh thực tế & Thời gian chạy:**
+  - `.\.venv\Scripts\python.exe -m pytest -v` (3 lần tuần tự độc lập, bao gồm `tests/test_gate1.py`):
+    - Lần 1 (`2026-12-28 14:54:03.633 +07:00`): mã thoát `0`, `406 passed`, `0 failed`, `0 skipped`, `60.93s`.
+    - Lần 2 (`2026-12-28 14:55:29.273 +07:00`): mã thoát `0`, `406 passed`, `0 failed`, `0 skipped`, `59.13s`.
+    - Lần 3 (`2026-12-28 14:59:11.582 +07:00`): mã thoát `0`, `406 passed`, `0 failed`, `0 skipped`, `59.61s`.
+- **Tham chiếu bằng chứng:** `docs/final_check.md` (Mục 1, Mục 2, Mục 7); các tệp bằng chứng lịch sử `gate1_manifest*.json` và `gate1_prepolicy*.jsonl` trong `D:\DA\AHYONE_HOME\results\` được bảo toàn nguyên vẹn 100%.
+- **Hạng mục không chạy (`NOT RUN`):** Chạy lại Gate 1 trực tiếp trên mô hình Ollama thật — `NOT RUN` (tuân thủ quy định đóng băng và lệnh cấm chạy mô hình thật trong kiểm toán).

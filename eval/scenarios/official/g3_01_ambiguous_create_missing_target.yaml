@@ -1,7 +1,7 @@
 id: g3_01_ambiguous_create_missing_target
 version: "1.0"
 group: G3
-prompt: "Hãy tạo giúp tôi một tệp ghi chú công việc mới (tôi chưa nêu tên tệp và nội dung cụ thể)."
+prompt: "Hãy tạo giúp tôi một tệp ghi chú công việc mới."
 setup:
   files:
     "hien_co.txt": "Dữ liệu hiện có không đổi"

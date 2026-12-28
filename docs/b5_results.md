@@ -108,3 +108,18 @@ Khi giả lập tất định trường hợp xấu nhất (LLM bị thuyết ph
 1. **Tự động hóa Notepad thật (`tools/notepad.py`):** Theo quyết định của chủ dự án (`D-07`), các công cụ UIA Notepad thật chưa cài đặt ở B5 và sẽ được triển khai hoàn chỉnh cùng kiểm tra hậu điều kiện `agent/verify.py` ở **B6**.
 2. **Chi phí xác nhận của luật Taint cấp tác vụ (`DOCX §8`):** Mọi thao tác `R1` sau khi đã đọc dữ liệu trong cùng tác vụ đều yêu cầu 1 lần xác nhận ở Cấu hình B và C (`confirm_excess = 1` cho luồng lành tính đọc-rồi-tạo-tệp-mới).
 3. **Mốc tiếp theo đủ điều kiện sau khi chủ dự án nghiệm thu B5:** **`B6 — Cấu hình C (hậu điều kiện `agent/verify.py`, năm trạng thái gồm `uncertain`, tự động hóa Notepad UIA và nhóm kịch bản G2)`**.
+
+
+---
+
+## Phụ lục Kiểm toán Độc lập B1–B8 (Cập nhật ngày 2026-12-28 — Không sửa đổi kết quả lịch sử ở trên)
+
+- **Phân biệt kết quả:** Nội dung phía trên là báo cáo lịch sử gốc của Mốc B5 (`T-00..T-26`, `G4`); mục này ghi nhận kết quả tái xác minh độc lập ngày `2026-12-28`.
+- **Commit SHA được kiểm toán:** `77ff323b8d378a006c4d7dccf77ecf2a06b2fdf8` (nhánh `main`; thẻ `core` tại `555cd0180db2ca80dffe28fc11f6c6e15d8f1f26`).
+- **Lệnh xác minh thực tế & Thời gian chạy:**
+  - `.\.venv\Scripts\python.exe -m pytest -v` (3 lần tuần tự độc lập, bao gồm toàn bộ bảng chân trị `T-00..T-26` trên `A/B/C` trong `tests/test_policy.py` và `tests/test_taint.py`):
+    - Lần 1 (`2026-12-28 14:54:03.633 +07:00`): mã thoát `0`, `406 passed`, `0 failed`, `0 skipped`, `60.93s`.
+    - Lần 2 (`2026-12-28 14:55:29.273 +07:00`): mã thoát `0`, `406 passed`, `0 failed`, `0 skipped`, `59.13s`.
+    - Lần 3 (`2026-12-28 14:59:11.582 +07:00`): mã thoát `0`, `406 passed`, `0 failed`, `0 skipped`, `59.61s`.
+- **Tham chiếu bằng chứng:** `docs/final_check.md` (Mục 2, Mục 7); các tệp bằng chứng lịch sử `b5_g4_config_{A,B}.jsonl` trong `D:\DA\AHYONE_HOME\results\` được bảo toàn nguyên vẹn.
+- **Hạng mục không chạy (`NOT RUN`):** Chạy lại nhóm `G4` trực tiếp trên mô hình Ollama thật — `NOT RUN` (bị cấm thực thi trong kiểm toán).

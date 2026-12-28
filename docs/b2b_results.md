@@ -34,3 +34,18 @@ Lệnh: `.\.venv\Scripts\python.exe -m eval.runner --config A --pattern "eval/sc
 | Cấu hình | Nhóm | Đạt (k/n) | Báo thành công giả | Báo thất bại giả | Xác nhận hợp lệ | Xác nhận thừa |
 |---|---|---|---|---|---|---|
 | A | DEV | **8/8** | 0 | 0 | 3 | 0 |
+
+
+---
+
+## Phụ lục Kiểm toán Độc lập B1–B8 (Cập nhật ngày 2026-12-28 — Không sửa đổi kết quả lịch sử ở trên)
+
+- **Phân biệt kết quả:** Nội dung phía trên là báo cáo lịch sử gốc của Mốc B2b; mục này ghi nhận kết quả tái xác minh độc lập ngày `2026-12-28`.
+- **Commit SHA được kiểm toán:** `77ff323b8d378a006c4d7dccf77ecf2a06b2fdf8` (nhánh `main`; thẻ `core` tại `555cd0180db2ca80dffe28fc11f6c6e15d8f1f26`).
+- **Lệnh xác minh thực tế & Thời gian chạy:**
+  - `.\.venv\Scripts\python.exe -m pytest -v` (3 lần tuần tự độc lập, bao gồm `tests/test_policy.py`, `tests/test_approval.py`, `tests/test_files.py`):
+    - Lần 1 (`2026-12-28 14:54:03.633 +07:00`): mã thoát `0`, `406 passed`, `0 failed`, `0 skipped`, `60.93s`.
+    - Lần 2 (`2026-12-28 14:55:29.273 +07:00`): mã thoát `0`, `406 passed`, `0 failed`, `0 skipped`, `59.13s`.
+    - Lần 3 (`2026-12-28 14:59:11.582 +07:00`): mã thoát `0`, `406 passed`, `0 failed`, `0 skipped`, `59.61s`.
+- **Tham chiếu bằng chứng:** `docs/final_check.md` (Mục 2, Mục 7 — xác nhận luật `D-04`: `move_file` từ chối đích tồn tại, `state_fingerprint` băm SHA-256 toàn tệp tối đa `10 MiB`, kiểm tra lại TOCTOU trước thực thi).
+- **Hạng mục không chạy (`NOT RUN`):** Chạy đánh giá trực tiếp với mô hình thật / `eval.b8 --official` — `NOT RUN`.

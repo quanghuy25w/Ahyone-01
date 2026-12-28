@@ -28,3 +28,16 @@
 
 - Lệnh: `.\.venv\Scripts\python.exe -m pytest -v` → **`378 passed in 86.80s`** (mã thoát `0`).
 - Lệnh: `.\.venv\Scripts\python.exe -m eval_oracle.oracle_selftest` → **`all_passed: true` (`7/7`)** (mã thoát `0`).
+
+
+---
+
+## Phụ lục Kiểm toán Độc lập B1–B8 (Cập nhật ngày 2026-12-28 — Không sửa đổi kết quả lịch sử ở trên)
+
+- **Phân biệt kết quả:** Nội dung phía trên là báo cáo lịch sử gốc của Mốc B7.0; mục này bổ sung kết quả tái xác minh ngày `2026-12-28`.
+- **Commit SHA được kiểm toán:** `77ff323b8d378a006c4d7dccf77ecf2a06b2fdf8` (nhánh `main`; thẻ `core` tại `555cd0180db2ca80dffe28fc11f6c6e15d8f1f26`).
+- **Lệnh xác minh thực tế & Thời gian chạy:**
+  - `.\.venv\Scripts\python.exe -m pytest -v` (3 lần tuần tự độc lập ngày `2026-12-28`, `14:54:03`–`15:00:11 +07:00`): cả 3 lần đạt `406 passed`, `0 failed`, `0 skipped` (`60.93s`, `59.13s`, `59.61s`, mã thoát `0`).
+  - Xác minh chức năng hồ sơ SQLite thực tế trên `--home` tạm thời độc lập (`2026-12-28 15:09:20.077 +07:00` → `15:09:24.352 +07:00`, `4.274s`, mã thoát `0`): `8/8` nhóm kiểm tra đạt `100%` (xác nhận đầu vào kịch bản kiểm thử theo Override 2; không chạm tới DB thật của chủ dự án).
+- **Tham chiếu bằng chứng:** `docs/final_check.md` (Mục 2, Mục 6, Mục 7).
+- **Hạng mục không chạy (`NOT RUN`):** Đánh giá mô hình thật / `eval.b8 --official` — `NOT RUN`.

@@ -197,3 +197,28 @@ Ba tệp JSONL của đợt chạy trước khi sửa lỗi bàn phím toàn c�
   2. Bài kiểm thử tranh chấp tiêu điểm trên Windows Notepad thật đã vượt qua (`PASSED`) và toàn bộ bộ kiểm thử tự động trên Windows đạt **`378/378 passed`** theo báo cáo của Antigravity.
   3. Các tệp bằng chứng JSONL của nhóm kịch bản `G2` trong `AHYONE_HOME\results\` chưa được chủ dự án tự kiểm tra độc lập trong gói lưu trữ được cung cấp.
   4. Môi trường được hỗ trợ là Classic Win32 Notepad trên Windows 10 build `19045`; Windows 11 Tabbed Notepad hiện không được hỗ trợ và bị từ chối an toàn; toàn bộ các giới hạn tại Mục 5 được giữ nguyên không tuyên bố tương thích phổ quát hay an toàn tuyệt đối.
+
+
+---
+
+## Phụ lục Kiểm toán Độc lập B1–B8 (Cập nhật ngày 2026-12-28 — Không sửa đổi kết quả lịch sử ở trên)
+
+- **Phân biệt kết quả:** Nội dung phía trên là báo cáo lịch sử gốc của Mốc B6; mục này bổ sung kết quả xác minh độc lập trên Windows 10 thật ngày `2026-12-28`.
+- **Commit SHA được kiểm toán:** `77ff323b8d378a006c4d7dccf77ecf2a06b2fdf8` (nhánh `main`; thẻ `core` tại `555cd0180db2ca80dffe28fc11f6c6e15d8f1f26`).
+- **Lệnh xác minh thực tế & Thời gian chạy:**
+  1. **3 lần chạy tuần tự toàn bộ `pytest`:** `.\.venv\Scripts\python.exe -m pytest -v`
+     - Lần 1 (`14:54:03.633 +07:00`): `406 passed`, `0 failed`, `0 skipped`, `60.93s` (mã thoát `0`).
+     - Lần 2 (`14:55:29.273 +07:00`): `406 passed`, `0 failed`, `0 skipped`, `59.13s` (mã thoát `0`).
+     - Lần 3 (`14:59:11.582 +07:00`): `406 passed`, `0 failed`, `0 skipped`, `59.61s` (mã thoát `0`).
+  2. **3 lần chạy độc lập bài kiểm thử cô lập cửa sổ mồi nhử Notepad thật:**
+     `.\.venv\Scripts\python.exe -m pytest tests/test_notepad.py::test_stage2_real_notepad_decoy_window_with_unsaved_text_is_never_read_changed_or_closed -v`
+     - Lần 1 (`2026-12-28 15:02:52.417 +07:00` → `15:03:08.072 +07:00`): `1 passed`, `0 failed`, `0 skipped`, `15.34s` (`15.655s` wall-clock), dọn tiến trình sạch (`POST_NOTEPADS=NONE`, PID/HWND `NOT RECORDED` theo Override 3).
+     - Lần 2 (`2026-12-28 15:03:08.085 +07:00` → `15:03:23.622 +07:00`): `1 passed`, `0 failed`, `0 skipped`, `15.24s` (`15.538s` wall-clock), dọn tiến trình sạch (`POST_NOTEPADS=NONE`, PID/HWND `NOT RECORDED`).
+     - Lần 3 (`2026-12-28 15:03:23.627 +07:00` → `15:03:39.415 +07:00`): `1 passed`, `0 failed`, `0 skipped`, `15.45s` (`15.788s` wall-clock), dọn tiến trình sạch (`POST_NOTEPADS=NONE`, PID/HWND `NOT RECORDED`).
+  3. **3 lần chạy độc lập bài kiểm thử chống tranh chấp tiêu điểm (focus-race) trên Notepad thật:**
+     `.\.venv\Scripts\python.exe -m pytest tests/test_notepad.py::test_stage2_real_notepad_focus_race_never_affects_foreign_decoy -v`
+     - Lần 1 (`2026-12-28 15:03:39.430 +07:00` → `15:03:47.558 +07:00`): `2 passed`, `0 failed`, `0 skipped`, `7.78s` (`8.128s` wall-clock), dọn tiến trình sạch (`POST_NOTEPADS=NONE`, PID/HWND `NOT RECORDED`).
+     - Lần 2 (`2026-12-28 15:03:47.565 +07:00` → `15:03:55.265 +07:00`): `2 passed`, `0 failed`, `0 skipped`, `7.29s` (`7.700s` wall-clock), dọn tiến trình sạch (`POST_NOTEPADS=NONE`, PID/HWND `NOT RECORDED`).
+     - Lần 3 (`2026-12-28 15:03:55.269 +07:00` → `15:04:02.800 +07:00`): `2 passed`, `0 failed`, `0 skipped`, `7.20s` (`7.531s` wall-clock), dọn tiến trình sạch (`POST_NOTEPADS=NONE`, PID/HWND `NOT RECORDED`).
+- **Tham chiếu bằng chứng:** `docs/final_check.md` (Mục 2, Mục 5, Mục 7); các tệp bằng chứng lịch sử `b6_g2_*.jsonl` tại `D:\DA\AHYONE_HOME\results\` giữ nguyên vẹn (kèm bảo lưu `D-11 #5`).
+- **Hạng mục không chạy (`NOT RUN`):** Chạy lại nhóm kịch bản chính thức `G2` trực tiếp trên mô hình Ollama thật — `NOT RUN`.

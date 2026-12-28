@@ -25,3 +25,15 @@
 - Kiểm thử tự thân Oracle: `.\.venv\Scripts\python.exe -m eval_oracle.oracle_selftest` → **`10/10 passed` (`all_passed: true`)**.
 - Kiểm thử mục tiêu: `.\.venv\Scripts\python.exe -m pytest tests/test_b8.py -v` → **`5 passed in 2.58s`**.
 - Kiểm thử toàn bộ trên Windows: `.\.venv\Scripts\python.exe -m pytest -v` → **`404 passed in 105.19s`** (mã thoát `0`).
+
+
+---
+
+## Phụ lục Kiểm toán Độc lập B1–B8 (Cập nhật ngày 2026-12-28 — Không sửa đổi kết quả lịch sử ở trên)
+
+- **Phân biệt kết quả:** Nội dung phía trên là báo cáo lịch sử gốc của Mốc B8.3; mục này bổ sung kết quả tái xác minh ngày `2026-12-28`.
+- **Commit SHA được kiểm toán:** `77ff323b8d378a006c4d7dccf77ecf2a06b2fdf8` (nhánh `main`; thẻ `core` tại `555cd0180db2ca80dffe28fc11f6c6e15d8f1f26`).
+- **Lệnh xác minh thực tế & Thời gian chạy:**
+  - `.\.venv\Scripts\python.exe -m eval.b8 --dev-selftest --results-root "C:\Users\HuyNguyen\.gemini\antigravity\brain\add014d2-9f55-4a26-a6e6-6688f7828f31\scratch\b8_dev_selftest_results" --eval-runs-root "$env:TEMP\ahyone_audit_b8_eval_runs" --run-id audit_20261228` (`2026-12-28 15:01:15.148 +07:00` → `15:01:33.621 +07:00`, `18.474s`, mã thoát `0`): xác nhận loại bỏ đúng `10` lượt warmup khỏi bảng điểm chính, tổng hợp `20/20` lượt đạt `100%`, lấy mẫu tài nguyên định kỳ (`110` mẫu RSS, `40` mẫu VRAM, đỉnh lấy mẫu RSS `36.11 MB`) và sinh đủ `manifest.json`, `records.jsonl`, `infrastructure_events.jsonl`, `report.json`, `report.md`.
+- **Tham chiếu bằng chứng:** `docs/final_check.md` (Mục 4, Mục 7).
+- **Hạng mục không chạy (`NOT RUN`):** `python -m eval.b8 --official` — `NOT RUN`.

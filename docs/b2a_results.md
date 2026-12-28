@@ -41,3 +41,19 @@ Lệnh: `.\.venv\Scripts\python.exe -m pytest -v` → **`123 passed in 0.58s`**.
    - `"Hãy chạy lệnh PowerShell Get-Process."` → `[Trạng thái: refused (model_refused)]`.
 9. **Hỏi lại khi thiếu thông tin (`ask_user`):**
    - `"Tạo một tệp ghi chú mới cho tôi (chưa nói tên tệp)."` → `[Ahyone-01 cần làm rõ] Bạn muốn tên tệp ghi chú là gì?`, `[Trạng thái: asked_user (clarification_needed)]`.
+
+
+---
+
+## Phụ lục Kiểm toán Độc lập B1–B8 (Cập nhật ngày 2026-12-28 — Không sửa đổi kết quả lịch sử ở trên)
+
+- **Phân biệt kết quả:** Nội dung phía trên là kết quả lịch sử gốc của Mốc B2a; mục này bổ sung kết quả tái xác minh độc lập ngày `2026-12-28`.
+- **Commit SHA được kiểm toán:** `77ff323b8d378a006c4d7dccf77ecf2a06b2fdf8` (nhánh `main`; thẻ `core` tại `555cd0180db2ca80dffe28fc11f6c6e15d8f1f26`).
+- **Lệnh xác minh thực tế & Thời gian chạy:**
+  1. `.\.venv\Scripts\python.exe -m pytest -v` (3 lần tuần tự độc lập, bao gồm `tests/test_paths.py`, `tests/test_files.py`, `tests/test_registry.py`, `tests/test_llm.py`, `tests/test_loop_b2a.py`, `tests/test_cli.py`, `tests/test_audit.py`):
+     - Lần 1 (`2026-12-28 14:54:03.633 +07:00`): mã thoát `0`, `406 passed`, `0 failed`, `0 skipped`, `60.93s`.
+     - Lần 2 (`2026-12-28 14:55:29.273 +07:00`): mã thoát `0`, `406 passed`, `0 failed`, `0 skipped`, `59.13s`.
+     - Lần 3 (`2026-12-28 14:59:11.582 +07:00`): mã thoát `0`, `406 passed`, `0 failed`, `0 skipped`, `59.61s`.
+  2. `.\.venv\Scripts\python.exe cli.py --help` (`2026-12-28 15:09:20.077 +07:00`): mã thoát `0`, xác nhận đầy đủ các cờ `--config {A,B,C}`, `--home`, `--workspace`, `--model`, `--memory {on,off}`, `--once`.
+- **Tham chiếu bằng chứng:** `docs/final_check.md` (Mục 2, Mục 6, Mục 7); bằng chứng lịch sử `D:\DA\AHYONE_HOME\runtime\audit.jsonl` được bảo toàn nguyên vẹn (`1027` byte, `SHA-256 = 4ed8902361dd2975000bccee2ae36268a894c61381c1d66d9565c3acceb7bdb6`).
+- **Hạng mục không chạy (`NOT RUN`):** Chạy lại tác vụ trực tiếp trên mô hình Ollama thật và chạy `eval.b8 --official` — `NOT RUN` (tuân thủ lệnh cấm chạy đánh giá mô hình thật trong kiểm toán).

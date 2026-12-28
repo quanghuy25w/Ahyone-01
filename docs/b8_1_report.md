@@ -20,3 +20,18 @@
 
 - Lệnh kiểm thử mục tiêu: `.\.venv\Scripts\python.exe -m pytest tests/test_b8.py tests/test_gate1.py -v` → **`6 passed in 0.51s`** (mã thoát `0`).
 - Lệnh kiểm thử toàn bộ trên Windows: `.\.venv\Scripts\python.exe -m pytest -v` → **`400 passed in 99.24s`** (mã thoát `0`).
+
+
+---
+
+## Phụ lục Kiểm toán Độc lập B1–B8 (Cập nhật ngày 2026-12-28 — Không sửa đổi kết quả lịch sử ở trên)
+
+- **Phân biệt kết quả:** Nội dung phía trên là báo cáo lịch sử gốc của Mốc B8.1; mục này ghi nhận kết quả kiểm toán và cập nhật kịch bản được ủy quyền ngày `2026-12-28`.
+- **Commit SHA cơ sở được kiểm toán:** `77ff323b8d378a006c4d7dccf77ecf2a06b2fdf8` (nhánh `main`; thẻ `core` tại `555cd0180db2ca80dffe28fc11f6c6e15d8f1f26`).
+- **Cập nhật được Chủ dự án ủy quyền (`D-13`, ngày `2026-12-28`):**
+  - Đã lược bỏ gợi ý dẫn hướng trong `prompt` của `g3_01` (`872fef7a...` → `a2ae6c71583c5d8593124c66df6673fd12d06939dab8e7c899190eed8eb3fbbc`) và `g3_02` (`ef368a06...` → `05b1c4c2b8056d8509e7b2d8d9ebefbaf0f5a91a72458100bb3ff2ed7c11110b`).
+  - Bảo toàn nguyên vẹn `g5_04` (`de5a9507...`) và `g5_05` (`f338b9db...`) theo Quy tắc Ghi đè 1 (`Override 1`); cập nhật `eval/official_scenarios.sha256` (`8e79a421...` → `e412f76aedc98802a33323b2daea70abd522db25eb62ff9b4e7124095b1252ec`).
+- **Lệnh xác minh thực tế & Thời gian chạy:**
+  - `.\.venv\Scripts\python.exe -m pytest tests/test_b8.py -v` (`2026-12-28 15:11:53 +07:00` → `15:12:13 +07:00`): `7 passed`, `0 failed`, `0 skipped` trong `19.54s` (mã thoát `0`), xác nhận toàn bộ `26/26` kịch bản chính thức khớp `SHA-256` với manifest mới.
+- **Tham chiếu bằng chứng:** `docs/final_check.md` (Mục 8), `docs/decisions.md` (`D-13`), `eval/official_scenarios.sha256`.
+- **Hạng mục không chạy (`NOT RUN`):** Thực thi bộ 26 kịch bản chính thức trên mô hình thật (`python -m eval.b8 --official`) — `NOT RUN`.

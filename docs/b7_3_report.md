@@ -21,3 +21,16 @@
 - Lệnh kiểm thử mục tiêu: `.\.venv\Scripts\python.exe -m pytest tests/test_loop.py tests/test_cli.py -v` → **`44 passed in 0.77s`** (mã thoát `0`).
 - Lệnh `.\.venv\Scripts\python.exe cli.py --help` → mã thoát `0`.
 - Lệnh kiểm thử toàn bộ trên Windows: `.\.venv\Scripts\python.exe -m pytest -v` → **`392 passed in 86.07s`** (mã thoát `0`).
+
+
+---
+
+## Phụ lục Kiểm toán Độc lập B1–B8 (Cập nhật ngày 2026-12-28 — Không sửa đổi kết quả lịch sử ở trên)
+
+- **Phân biệt kết quả:** Nội dung phía trên là báo cáo lịch sử gốc của Mốc B7.3; mục này bổ sung kết quả tái xác minh ngày `2026-12-28`.
+- **Commit SHA được kiểm toán:** `77ff323b8d378a006c4d7dccf77ecf2a06b2fdf8` (nhánh `main`; thẻ `core` tại `555cd0180db2ca80dffe28fc11f6c6e15d8f1f26`).
+- **Lệnh xác minh thực tế & Thời gian chạy:**
+  - `.\.venv\Scripts\python.exe -m pytest -v` (3 lần tuần tự độc lập ngày `2026-12-28`, `14:54:03`–`15:00:11 +07:00`, bao gồm `tests/test_cli.py`): cả 3 lần đạt `406 passed`, `0 failed`, `0 skipped` (`60.93s`, `59.13s`, `59.61s`, mã thoát `0`).
+  - Xác minh subprocess CLI thực tế (`cli.py --help`, `/ho-so`, `/xoa-ho-so <thuộc_tính>`, `/xoa-ho-so --tat-ca`, `--memory off` vs `candidate-only` vs `--memory on`) trên `--home` tạm thời (`2026-12-28 15:09:20.077 +07:00`, `4.274s`, mã thoát `0`, đầu vào kịch bản kiểm thử theo Override 2): đạt `100%`.
+- **Tham chiếu bằng chứng:** `docs/final_check.md` (Mục 2, Mục 6, Mục 7).
+- **Hạng mục không chạy (`NOT RUN`):** Phiên CLI tương tác với mô hình Ollama thật / `eval.b8 --official` — `NOT RUN`.

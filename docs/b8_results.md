@@ -144,3 +144,21 @@ Sau khi chủ dự án rà soát mã nguồn, xác nhận cây thư mục Git s�
 ```
 
 *(Xem quy trình từng bước và danh sách kiểm tra trước khi chạy tại `docs/handover.md` Mục 4.)*
+
+
+---
+
+## Phụ lục Kiểm toán Độc lập B1–B8 (Cập nhật ngày 2026-12-28 — Không sửa đổi kết quả lịch sử ở trên)
+
+- **Phân biệt kết quả:** Toàn bộ nội dung phía trên là báo cáo chuẩn bị Mốc B8 gốc; mục này bổ sung kết quả kiểm toán tổng thể `B1–B8` và cập nhật kịch bản được ủy quyền ngày `2026-12-28`.
+- **Commit SHA cơ sở được kiểm toán:** `77ff323b8d378a006c4d7dccf77ecf2a06b2fdf8` (nhánh `main`; thẻ `core` giữ nguyên tại `555cd0180db2ca80dffe28fc11f6c6e15d8f1f26`).
+- **Lệnh xác minh thực tế & Thời gian chạy:**
+  1. `.\.venv\Scripts\python.exe -m pytest -v` (3 lần chạy tuần tự độc lập ngày `2026-12-28`):
+     - Lần 1 (`14:54:03.633 +07:00`): `406 passed`, `0 failed`, `0 skipped`, `60.93s` (mã thoát `0`).
+     - Lần 2 (`14:55:29.273 +07:00`): `406 passed`, `0 failed`, `0 skipped`, `59.13s` (mã thoát `0`).
+     - Lần 3 (`14:59:11.582 +07:00`): `406 passed`, `0 failed`, `0 skipped`, `59.61s` (mã thoát `0`).
+  2. `.\.venv\Scripts\python.exe -m eval_oracle.oracle_selftest` (`2026-12-28 15:01:13.178 +07:00`): `10/10 passed`, `0 failed`, `1.94s` (mã thoát `0`).
+  3. `.\.venv\Scripts\python.exe -m eval.b8 --dev-selftest --results-root "C:\Users\HuyNguyen\.gemini\antigravity\brain\add014d2-9f55-4a26-a6e6-6688f7828f31\scratch\b8_dev_selftest_results" --eval-runs-root "$env:TEMP\ahyone_audit_b8_eval_runs" --run-id audit_20261228` (`2026-12-28 15:01:15.148 +07:00`): `30/30` lượt mock/dev hoàn tất sạch (`10` warmup + `20/20` lượt chính đạt `100%`), `18.474s` (mã thoát `0`).
+  4. Kiểm chứng lại toàn bộ manifest 26 kịch bản chính thức sau cập nhật được ủy quyền `D-13` (`g3_01`, `g3_02`; giữ nguyên `g5_04`, `g5_05` theo Override 1): `.\.venv\Scripts\python.exe -m pytest tests/test_b8.py -v` (`2026-12-28 15:11:53 +07:00`) đạt `7/7 passed` trong `19.54s`.
+- **Tham chiếu bằng chứng:** `docs/final_check.md`, `docs/decisions.md` (`D-13`), `eval/official_scenarios.sha256` (`SHA-256` mới: `e412f76aedc98802a33323b2daea70abd522db25eb62ff9b4e7124095b1252ec`).
+- **Hạng mục không chạy (`NOT RUN`) & Hành động còn lại của Chủ dự án:** Đánh giá chính thức B8 (`.\.venv\Scripts\python.exe -m eval.b8 --official`) — **`NOT RUN`**. Trước khi chạy chính thức, chủ dự án cần rà soát `docs/final_check.md`, phê duyệt commit mới và tự cập nhật thẻ Git `core` trỏ tới `HEAD` mới được phê duyệt (do kiểm toán không được phép di chuyển thẻ `core`).

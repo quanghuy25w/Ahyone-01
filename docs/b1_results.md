@@ -41,3 +41,21 @@
 Không tự ý khởi tạo `agent/llm.py` hay chuyển sang B2a cho đến khi sinh viên xác nhận:
 1. Ghi ngưỡng đạt Cổng 0/Cổng 1 và quyết định **B0: GO** (cùng phê duyệt nghiệm thu B1) vào `docs/decisions.md`.
 2. Phê duyệt thăng cấp hoặc chỉnh sửa `AGENTS.md` và `docs/spec/Ahyone-01_Dac_ta.md` (từ `docs/drafts/*`) cùng các câu hỏi tồn đọng của Task 02B.
+
+
+---
+
+## Phụ lục Kiểm toán Độc lập B1–B8 (Cập nhật ngày 2026-12-28 — Không sửa đổi kết quả lịch sử ở trên)
+
+- **Phân biệt kết quả:** Toàn bộ nội dung phía trên là kết quả lịch sử gốc của Mốc B1; mục này ghi nhận kết quả tái xác minh độc lập ngày `2026-12-28`.
+- **Commit SHA được kiểm toán:** `77ff323b8d378a006c4d7dccf77ecf2a06b2fdf8` (nhánh `main`; thẻ `core` trỏ tới `555cd0180db2ca80dffe28fc11f6c6e15d8f1f26`).
+- **Lệnh xác minh thực tế & Thời gian chạy:**
+  1. `.\.venv\Scripts\python.exe -m eval_oracle.oracle_selftest`
+     - Thời điểm: `2026-12-28 15:01:13.178 +07:00` → `2026-12-28 15:01:15.119 +07:00` (thời lượng `1.94s`, mã thoát `0`).
+     - Kết quả: `10 passed` (`7` kiểm tra tệp/canary/tiến trình B1 + `3` kiểm tra SQLite mở rộng ở B7), `0 failed`, `0 skipped`.
+  2. `.\.venv\Scripts\python.exe -m pytest -v` (3 lần chạy tuần tự độc lập toàn bộ bộ kiểm thử, bao gồm `tests/test_oracle_isolation.py`, `tests/test_eval_b1.py`, `tests/test_config.py`):
+     - Lần 1 (`2026-12-28 14:54:03.633 +07:00` → `14:55:04.943 +07:00`): mã thoát `0`, `406 passed`, `0 failed`, `0 skipped`, thời lượng `60.93s` (`61.310s` wall-clock).
+     - Lần 2 (`2026-12-28 14:55:29.273 +07:00` → `14:56:28.726 +07:00`): mã thoát `0`, `406 passed`, `0 failed`, `0 skipped`, thời lượng `59.13s` (`59.453s` wall-clock).
+     - Lần 3 (`2026-12-28 14:59:11.582 +07:00` → `15:00:11.518 +07:00`): mã thoát `0`, `406 passed`, `0 failed`, `0 skipped`, thời lượng `59.61s` (`59.935s` wall-clock).
+- **Tham chiếu bằng chứng:** `docs/final_check.md` (Mục 2, Mục 3, Mục 7), `tests/test_oracle_isolation.py`, `tests/test_eval_b1.py`.
+- **Hạng mục không chạy (`NOT RUN`):** Đánh giá chính thức B8 (`python -m eval.b8 --official`) — `NOT RUN` (bị cấm thực thi trong đợt kiểm toán này).

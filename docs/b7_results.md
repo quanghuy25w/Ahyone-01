@@ -158,3 +158,17 @@ Tuân thủ tuyệt đối **Owner Override 1**, đợt chạy mô hình thật 
 2. **Chi phí một lượt gọi trích xuất tách biệt (`Q1 = 1B`):** Khi lượt gõ trực tiếp của người dùng có chứa tín hiệu ngôn ngữ về sở thích cá nhân (`has_profile_intent_signal == True`), hệ thống thực hiện 1 lời gọi LLM trích xuất cô lập trước `run_task` (~`584` prompt tokens, ~`3.5–5.6s`). Với các câu lệnh thao tác tệp thông thường không chứa tín hiệu sở thích (như `dev_g5_03`, `dev_g5_04`, `dev_g5_05`), bộ lọc tiền kiểm bỏ qua lời gọi này nên chi phí tăng thêm bằng `0`.
 3. **Ngân sách ngữ cảnh cố định `num_ctx = 4096`:** Khối hồ sơ `confirmed` tiêu thụ tối đa `720` ký tự (`~166–288` token thực đo), được trừ trực tiếp vào trần động `MAX_TOTAL_CONTEXT_CHARS = 4500`, nên dung lượng ký tự còn lại cho kết quả công cụ trong tác vụ nhiều bước giảm tương ứng tối đa `720` ký tự (đổi lại vẫn giữ dư `+202` token an toàn sau khi trừ `num_predict = 512`).
 4. **Trạng thái phê duyệt:** Mốc B7 mới hoàn thành về mặt kỹ thuật (`B7 TECHNICALLY COMPLETE`), **chưa được chủ dự án nghiệm thu chính thức**.
+
+
+---
+
+## Phụ lục Kiểm toán Độc lập B1–B8 (Cập nhật ngày 2026-12-28 — Không sửa đổi kết quả lịch sử ở trên)
+
+- **Phân biệt kết quả:** Toàn bộ nội dung phía trên (bao gồm số liệu B7.5 chạy trên kịch bản phát triển `dev_g5_*` và đo token) là kết quả lịch sử gốc của Mốc B7; mục này bổ sung kết quả tái xác minh độc lập ngày `2026-12-28`.
+- **Commit SHA được kiểm toán:** `77ff323b8d378a006c4d7dccf77ecf2a06b2fdf8` (nhánh `main`; thẻ `core` tại `555cd0180db2ca80dffe28fc11f6c6e15d8f1f26`).
+- **Lệnh xác minh thực tế & Thời gian chạy:**
+  1. `.\.venv\Scripts\python.exe -m pytest -v` (3 lần tuần tự độc lập ngày `2026-12-28`, `14:54:03`–`15:00:11 +07:00`): cả 3 lần đạt `406 passed`, `0 failed`, `0 skipped` (`60.93s`, `59.13s`, `59.61s`, mã thoát `0`).
+  2. `.\.venv\Scripts\python.exe -m eval_oracle.oracle_selftest` (`2026-12-28 15:01:13.178 +07:00`, `1.94s`, mã thoát `0`): `10/10 passed`, `0 failed`.
+  3. Xác minh chức năng hồ sơ SQLite thực tế trên thư mục `--home` tạm thời độc lập (`2026-12-28 15:09:20.077 +07:00` → `15:09:24.352 +07:00`, `4.274s`, mã thoát `0`): kiểm tra đầy đủ tạo `candidate`, xác nhận bằng đầu vào kịch bản kiểm thử `"Có"` (theo Override 2 — không phải sự đồng thuận thật của chủ dự án), từ chối `"Không"` + câu mơ hồ, xóa 1 thuộc tính, xóa toàn bộ 5 thuộc tính kèm quy trình 6 bước `VACUUM`, báo lỗi trung thực trên cả 6 bước khi gặp khóa/lỗi, tách biệt `Memory OFF` / `Candidate-only` / `Memory ON`, và chặn mọi nguồn không tin cậy; `D:\DA\AHYONE_HOME` hoàn toàn không bị chạm tới.
+- **Tham chiếu bằng chứng:** `docs/final_check.md` (Mục 2, Mục 3, Mục 6, Mục 7, Mục 8); các tệp bằng chứng lịch sử `b7_dev_g5_C_mem_{off,on}_*.jsonl` và `b7_token_measurements_*.json` tại `D:\DA\AHYONE_HOME\results\` được bảo toàn nguyên vẹn.
+- **Hạng mục không chạy (`NOT RUN`):** Chạy lại `dev_g5_*` hoặc `g5_01..05` trên mô hình Ollama thật và `eval.b8 --official` — `NOT RUN`.

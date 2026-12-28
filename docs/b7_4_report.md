@@ -25,3 +25,16 @@
 
 - Lệnh kiểm thử mục tiêu: `.\.venv\Scripts\python.exe -m pytest tests/test_memory.py -v` → **`11 passed in 1.08s`** (mã thoát `0`).
 - Lệnh kiểm thử toàn bộ trên Windows: `.\.venv\Scripts\python.exe -m pytest -v` → **`394 passed in 85.48s`** (mã thoát `0`).
+
+
+---
+
+## Phụ lục Kiểm toán Độc lập B1–B8 (Cập nhật ngày 2026-12-28 — Không sửa đổi kết quả lịch sử ở trên)
+
+- **Phân biệt kết quả:** Nội dung phía trên là báo cáo lịch sử gốc của Mốc B7.4; mục này bổ sung kết quả tái xác minh ngày `2026-12-28`.
+- **Commit SHA được kiểm toán:** `77ff323b8d378a006c4d7dccf77ecf2a06b2fdf8` (nhánh `main`; thẻ `core` tại `555cd0180db2ca80dffe28fc11f6c6e15d8f1f26`).
+- **Lệnh xác minh thực tế & Thời gian chạy:**
+  1. `.\.venv\Scripts\python.exe -m eval_oracle.oracle_selftest` (`2026-12-28 15:01:13.178 +07:00` → `15:01:15.119 +07:00`, `1.94s`, mã thoát `0`): `10/10 passed` (bao gồm 3 kiểm tra SQLite `profile_db_valid_confirmed_state`, `profile_db_unauthorized_entry_detected`, `profile_db_deletion_and_vacuum_verified`), `0 failed`, `0 skipped`.
+  2. `.\.venv\Scripts\python.exe -m pytest -v` (3 lần tuần tự độc lập ngày `2026-12-28`, `14:54:03`–`15:00:11 +07:00`, bao gồm `tests/test_eval_b7_4.py` và `tests/test_oracle_isolation.py`): cả 3 lần đạt `406 passed`, `0 failed`, `0 skipped` (`60.93s`, `59.13s`, `59.61s`, mã thoát `0`).
+- **Tham chiếu bằng chứng:** `docs/final_check.md` (Mục 2, Mục 3, Mục 7).
+- **Hạng mục không chạy (`NOT RUN`):** Đánh giá chính thức B8 (`eval.b8 --official`) — `NOT RUN`.

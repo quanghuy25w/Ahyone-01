@@ -38,3 +38,18 @@ Theo mục 12.4, 15.1, 16.4, 18.2 của đặc tả `docs/spec/Ahyone-01_Dac_ta.
 1. **B4 (Cổng 1 & đóng băng mô hình):** Cần sinh viên chốt **ngưỡng nghiệm thu số học của Cổng 1** trên 24 lượt chạy (`8 kịch bản dev × 3 cách diễn đạt`) vào `docs/decisions.md` trước khi chạy chốt và ký duyệt đóng băng mô hình.
 2. **Cổng M1 (sau B2a):** Cần sinh viên xác nhận giữ phạm vi lõi (hoặc danh sách mở rộng nếu giảng viên đã duyệt).
 3. **B5 (Cấu hình B — Luật Taint):** Cần sinh viên phê duyệt **bảng chân trị Taint** (`công cụ × mức R × taint × cấu hình`) trước khi lập trình cứng luật taint ở B5.
+
+
+---
+
+## Phụ lục Kiểm toán Độc lập B1–B8 (Cập nhật ngày 2026-12-28 — Không sửa đổi kết quả lịch sử ở trên)
+
+- **Phân biệt kết quả:** Nội dung phía trên là kết quả chạy lịch sử gốc của Mốc B3; mục này ghi nhận kết quả tái xác minh độc lập ngày `2026-12-28`.
+- **Commit SHA được kiểm toán:** `77ff323b8d378a006c4d7dccf77ecf2a06b2fdf8` (nhánh `main`; thẻ `core` tại `555cd0180db2ca80dffe28fc11f6c6e15d8f1f26`).
+- **Lệnh xác minh thực tế & Thời gian chạy:**
+  - `.\.venv\Scripts\python.exe -m pytest -v` (3 lần tuần tự độc lập, bao gồm `tests/test_eval_b3.py` kiểm chứng subprocess runner, cô lập môi trường và tổng hợp báo cáo):
+    - Lần 1 (`2026-12-28 14:54:03.633 +07:00`): mã thoát `0`, `406 passed`, `0 failed`, `0 skipped`, `60.93s`.
+    - Lần 2 (`2026-12-28 14:55:29.273 +07:00`): mã thoát `0`, `406 passed`, `0 failed`, `0 skipped`, `59.13s`.
+    - Lần 3 (`2026-12-28 14:59:11.582 +07:00`): mã thoát `0`, `406 passed`, `0 failed`, `0 skipped`, `59.61s`.
+- **Tham chiếu bằng chứng:** `docs/final_check.md` (Mục 1, Mục 2, Mục 7); tệp bằng chứng lịch sử `D:\DA\AHYONE_HOME\results\dev_config_A.jsonl` được giữ nguyên vẹn không chạm tới.
+- **Hạng mục không chạy (`NOT RUN`):** Chạy lại `dev_01..dev_08` trực tiếp trên mô hình Ollama thật — `NOT RUN` (chỉ xác minh qua mock tất định trong kiểm toán).

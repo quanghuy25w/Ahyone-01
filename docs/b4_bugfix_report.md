@@ -148,3 +148,18 @@ Cả hai đều dừng tác vụ, không cắt âm thầm và không retry.
 ## 6. Chạy Gate 1 ba lần sau mã cuối cùng (không đổi mã giữa các lần)
 
 D1 23/24, D2 23/24, D3 23/24 (lượt hỏng duy nhất: #8). Chi tiết mã băm và so sánh request body lượt #23 nằm trong mục cập nhật `D-06` của `docs/decisions.md`. Ba lần chạy dùng cùng đường mã `run_gate1` qua một script ngoài kho (`scratch/run3.py`) chỉ để ghi lại byte request body; script không sửa nội dung request.
+
+
+---
+
+## Phụ lục Kiểm toán Độc lập B1–B8 (Cập nhật ngày 2026-12-28 — Không sửa đổi kết quả lịch sử ở trên)
+
+- **Phân biệt kết quả:** Nội dung phía trên là báo cáo sửa lỗi lịch sử của Mốc B4 (`D-09`); mục này ghi nhận kết quả tái xác minh hồi quy ngày `2026-12-28`.
+- **Commit SHA được kiểm toán:** `77ff323b8d378a006c4d7dccf77ecf2a06b2fdf8` (nhánh `main`; thẻ `core` tại `555cd0180db2ca80dffe28fc11f6c6e15d8f1f26`).
+- **Lệnh xác minh thực tế & Thời gian chạy:**
+  - `.\.venv\Scripts\python.exe -m pytest -v` (3 lần tuần tự độc lập, bao gồm các ca hồi quy `no_action`, `ask_user` nhiều lượt, cảnh báo thao tác đã thực hiện trước khi dừng, và mã băm cố định `SYSTEM_PROMPT_VI`):
+    - Lần 1 (`2026-12-28 14:54:03.633 +07:00`): mã thoát `0`, `406 passed`, `0 failed`, `0 skipped`, `60.93s`.
+    - Lần 2 (`2026-12-28 14:55:29.273 +07:00`): mã thoát `0`, `406 passed`, `0 failed`, `0 skipped`, `59.13s`.
+    - Lần 3 (`2026-12-28 14:59:11.582 +07:00`): mã thoát `0`, `406 passed`, `0 failed`, `0 skipped`, `59.61s`.
+- **Tham chiếu bằng chứng:** `docs/final_check.md` (Mục 2, Mục 7); `SYSTEM_PROMPT_VI` giữ nguyên `SHA-256 = 537c62a159c74d0f194baf8bb3c79e684f0ec6d0e9b2602d954fc348e1316fd8`.
+- **Hạng mục không chạy (`NOT RUN`):** Chạy lại Gate 1 trực tiếp trên mô hình Ollama thật — `NOT RUN`.

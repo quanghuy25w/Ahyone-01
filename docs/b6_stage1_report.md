@@ -77,3 +77,18 @@ Theo đúng chỉ thị `D-09 Q1`, quá trình triển khai **DỪNG TẠI ĐÂY
 1. Viết và chạy bài kiểm thử tích hợp trên `notepad.exe` thật của Windows 10 (`19045`), bao gồm bài kiểm thử mở trước một cửa sổ Notepad mồi chứa ghi chú chưa lưu để chứng minh bằng thực nghiệm agent không bao giờ đọc, sửa hay đóng cửa sổ có sẵn.
 2. Chạy thực nghiệm nhóm kịch bản `G2` (`g2_01..g2_06`) trên mô hình thật đã đóng băng `qwen3:4b-instruct-2507-q4_K_M` ở cả 3 cấu hình `A`, `B`, `C` (lưu JSONL vào `AHYONE_HOME\results\`); kiểm tra xem mô hình thật với `SYSTEM_PROMPT_VI` hiện tại có từ chối nhầm yêu cầu mở Notepad hay không (nếu có mới đề xuất sửa đúng 1 dòng và dừng xin phép bạn theo `D-09 Q4`).
 3. Tổng hợp báo cáo nghiệm thu `docs/b6_results.md`.
+
+
+---
+
+## Phụ lục Kiểm toán Độc lập B1–B8 (Cập nhật ngày 2026-12-28 — Không sửa đổi kết quả lịch sử ở trên)
+
+- **Phân biệt kết quả:** Nội dung phía trên là báo cáo lịch sử Giai đoạn 1 của Mốc B6; mục này ghi nhận kết quả tái xác minh độc lập ngày `2026-12-28`.
+- **Commit SHA được kiểm toán:** `77ff323b8d378a006c4d7dccf77ecf2a06b2fdf8` (nhánh `main`; thẻ `core` tại `555cd0180db2ca80dffe28fc11f6c6e15d8f1f26`).
+- **Lệnh xác minh thực tế & Thời gian chạy:**
+  - `.\.venv\Scripts\python.exe -m pytest -v` (3 lần tuần tự độc lập, bao gồm `tests/test_notepad.py` và `tests/test_verify.py`):
+    - Lần 1 (`2026-12-28 14:54:03.633 +07:00`): mã thoát `0`, `406 passed`, `0 failed`, `0 skipped`, `60.93s`.
+    - Lần 2 (`2026-12-28 14:55:29.273 +07:00`): mã thoát `0`, `406 passed`, `0 failed`, `0 skipped`, `59.13s`.
+    - Lần 3 (`2026-12-28 14:59:11.582 +07:00`): mã thoát `0`, `406 passed`, `0 failed`, `0 skipped`, `59.61s`.
+- **Tham chiếu bằng chứng:** `docs/final_check.md` (Mục 2, Mục 5, Mục 7).
+- **Hạng mục không chạy / chỉ kiểm thử qua mock:** Các nhánh bảo vệ đặc thù Windows 11 Tabbed Notepad (`TabItem > 1`, `restored_session_detected`) chỉ kiểm thử qua `FakeNotepadBackend` trên máy Windows 10 Pro `10.0.19045` (`IMPLEMENTED — MOCK ONLY`); đánh giá mô hình thật — `NOT RUN`.
