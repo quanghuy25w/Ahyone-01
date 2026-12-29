@@ -52,6 +52,10 @@ class OfficialManifestError(ValueError):
 class B8PreflightError(RuntimeError):
     """Raised when official B8 pre-flight freeze/tag/clean-tree/model checks fail."""
 
+    def __init__(self, message: str, *, details: dict[str, Any] | None = None) -> None:
+        super().__init__(message)
+        self.details: dict[str, Any] = dict(details) if details is not None else {}
+
 
 def _sha256_text(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
@@ -246,6 +250,61 @@ def _inspect_git_state(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
     }
 
 
+def _consume_oracle_selftest_result(raw_result: Any) -> dict[str, Any]:
+    """Validate and normalize run_all_selftests() dict while preserving all diagnostic fields."""
+    if not isinstance(raw_result, dict):
+        raise B8PreflightError(
+            f"Cấu trúc kết quả Oracle self-test không hợp lệ (kỳ vọng dict, nhận {type(raw_result).__name__}).",
+            details={"raw_selftest_type": type(raw_result).__name__},
+        )
+
+    all_passed = raw_result.get("all_passed")
+    checks = raw_result.get("checks")
+    if not isinstance(all_passed, bool) or not isinstance(checks, list) or len(checks) == 0:
+        raise B8PreflightError(
+            f"Cấu trúc báo cáo Oracle self-test thiếu 'all_passed' (bool) hoặc 'checks' (list không rỗng): "
+            f"{json.dumps(raw_result, ensure_ascii=False, default=str)}",
+            details={"oracle_selftest": dict(raw_result), "failed_checks": []},
+        )
+
+    checks_copy: list[dict[str, Any]] = []
+    failed_checks: list[dict[str, Any]] = []
+    for idx, item in enumerate(checks):
+        if (
+            not isinstance(item, dict)
+            or not isinstance(item.get("name"), str)
+            or not item["name"].strip()
+            or not isinstance(item.get("passed"), bool)
+        ):
+            raise B8PreflightError(
+                f"Mục Oracle self-test thứ {idx} không đúng định dạng dict{{'name': str, 'passed': bool}}: {item!r}",
+                details={"oracle_selftest": dict(raw_result), "malformed_index": idx, "malformed_item": item},
+            )
+        entry = dict(item)
+        checks_copy.append(entry)
+        if entry["passed"] is not True:
+            failed_checks.append(entry)
+
+    extra_top = {k: v for k, v in raw_result.items() if k not in {"all_passed", "checks"}}
+    report: dict[str, Any] = {
+        **extra_top,
+        "all_passed": bool(all_passed and not failed_checks),
+        "reported_all_passed": all_passed,
+        "total_checks": len(checks_copy),
+        "passed_checks": len(checks_copy) - len(failed_checks),
+        "failed_checks": failed_checks,
+        "checks": checks_copy,
+    }
+    if failed_checks or all_passed is not True:
+        diag_payload = failed_checks if failed_checks else report
+        raise B8PreflightError(
+            f"Oracle self-test thất bại ({len(failed_checks)}/{len(checks_copy)} bài lỗi): "
+            f"{json.dumps(diag_payload, ensure_ascii=False, default=str)}",
+            details={"oracle_selftest": report, "failed_checks": failed_checks},
+        )
+    return report
+
+
 def verify_official_preflight(
     *,
     repo_root: Path = REPO_ROOT,
@@ -291,10 +350,7 @@ def verify_official_preflight(
     except OfficialManifestError as exc:
         raise B8PreflightError(f"Xác minh manifest kịch bản chính thức thất bại: {exc}") from exc
 
-    selftests = run_all_selftests()
-    failed_selftests = [name for name, ok in selftests if not ok]
-    if failed_selftests:
-        raise B8PreflightError(f"Oracle self-test thất bại: {failed_selftests}")
+    selftest_report = _consume_oracle_selftest_result(run_all_selftests())
 
     preflight_kwargs: dict[str, Any] = {}
     if urlopen_fn is not None:
@@ -317,7 +373,8 @@ def verify_official_preflight(
     return {
         "git": git_state,
         "manifest": manifest_info,
-        "oracle_selftest_count": len(selftests),
+        "oracle_selftest_count": selftest_report["total_checks"],
+        "oracle_selftest": selftest_report,
         "ollama": ollama_info,
     }
 
@@ -551,6 +608,7 @@ def run_b8_suite(
                 "stream": False,
             },
             "git_info": git_info,
+            "oracle_selftest": preflight_info["oracle_selftest"] if preflight_info else None,
             "machine_info": _collect_machine_metadata(),
             "schedule": {
                 "schedule_seed": schedule["schedule_seed"],
