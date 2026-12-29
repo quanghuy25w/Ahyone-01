@@ -3,6 +3,7 @@
 import argparse
 import glob
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -217,6 +218,8 @@ def _query_vram_mb() -> float:
             ["nvidia-smi", "--query-gpu=memory.used", "--format=csv,noheader,nounits"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=5,
             check=False,
         )
@@ -267,11 +270,14 @@ def _run_worker_with_periodic_sampling(
     start_t = time.perf_counter()
     last_vram_t = start_t
 
+    worker_env = dict(os.environ)
+    worker_env["PYTHONIOENCODING"] = "utf-8"
+
     with (
         open(stdout_path, "w", encoding="utf-8", errors="replace") as out_f,
         open(stderr_path, "w", encoding="utf-8", errors="replace") as err_f,
     ):
-        proc = subprocess.Popen(cmd, cwd=cwd, stdout=out_f, stderr=err_f)
+        proc = subprocess.Popen(cmd, cwd=cwd, stdout=out_f, stderr=err_f, env=worker_env)
         try:
             while proc.poll() is None:
                 now = time.perf_counter()
@@ -493,8 +499,9 @@ def run_scenario_suite(
 
 
 def main(argv: list[str] | None = None) -> int:
-    if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(encoding="utf-8")
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(description="Ahyone-01 Evaluation Runner")
     parser.add_argument("--config", default="A", choices=["A", "B", "C"])
     parser.add_argument("--memory", default="off", choices=["off", "on"])

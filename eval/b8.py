@@ -904,8 +904,9 @@ def run_b8_dev_framework_selftest(
 
 
 def main(argv: list[str] | None = None) -> int:
-    if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(encoding="utf-8")
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(
         description="AHYONE-01 B8 Official Evaluation Runner (DOCX §13 & §15.1 B8)"
     )

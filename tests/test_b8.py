@@ -878,3 +878,143 @@ def test_b8_preflight_consumes_oracle_selftest_dict_and_preserves_failure_diagno
             require_core_tag=True,
             urlopen_fn=_fake_tags_urlopen,
         )
+
+
+def test_b8_vietnamese_utf8_encoding_source_stderr_worker_and_reports(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    import json
+    import os
+    import re
+    import subprocess
+    import sys
+
+    from eval.b8 import run_b8_suite
+    from eval.runner import _run_worker_with_periodic_sampling
+
+    mojibake_re = re.compile(
+        r"(?:Ã[\x80-\xbf]|Æ[\x92\xa0\xa1\xaf\xb0]|áº[\x80-\xbf]|á»[\x80-\xbf]|ï¿½|\ufffd)"
+    )
+
+    # 1. All core/eval/oracle Python source files and official scenarios must be valid UTF-8 without mojibake
+    targets = [
+        REPO_ROOT / "config.py",
+        REPO_ROOT / "cli.py",
+        REPO_ROOT / "eval" / "official_scenarios.sha256",
+        *sorted((REPO_ROOT / "agent").glob("*.py")),
+        *sorted((REPO_ROOT / "tools").glob("*.py")),
+        *sorted((REPO_ROOT / "eval").glob("*.py")),
+        *sorted((REPO_ROOT / "eval_oracle").glob("*.py")),
+        *sorted((REPO_ROOT / "eval" / "scenarios").rglob("*.yaml")),
+    ]
+    for path in targets:
+        raw = path.read_bytes()
+        assert not raw.startswith(b"\xef\xbb\xbf"), f"Unexpected UTF-8 BOM in {path}"
+        decoded = raw.decode("utf-8")
+        assert mojibake_re.search(decoded) is None, f"Mojibake or U+FFFD found in {path}"
+
+    # 2. Subprocess stderr from `python -m eval.b8` WITHOUT PYTHONUTF8/PYTHONIOENCODING must emit valid UTF-8
+    #    Vietnamese error messages (never CP1252 0xf4 bytes or \uXXXX backslash escapes).
+    clean_env = dict(os.environ)
+    clean_env.pop("PYTHONUTF8", None)
+    clean_env.pop("PYTHONIOENCODING", None)
+
+    probe_code = (
+        "import eval.b8 as b8; "
+        "b8.run_b8_suite = lambda **kw: (_ for _ in ()).throw("
+        "b8.B8PreflightError('Chưa có tag core; xác minh thất bại; HEAD hiện tại không khớp.')); "
+        "raise SystemExit(b8.main(['--official']))"
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", probe_code],
+        cwd=str(REPO_ROOT),
+        env=clean_env,
+        capture_output=True,
+        timeout=20,
+    )
+    assert proc.returncode != 0
+    stderr_utf8 = proc.stderr.decode("utf-8")
+    assert "Chưa có tag core; xác minh thất bại; HEAD hiện tại không khớp." in stderr_utf8
+    assert "\\u1" not in stderr_utf8
+    assert mojibake_re.search(stderr_utf8) is None
+
+    # 3. Worker subprocess capture in eval.runner without PYTHONUTF8 must preserve Vietnamese UTF-8 on stdout/stderr
+    monkeypatch.delenv("PYTHONUTF8", raising=False)
+    monkeypatch.delenv("PYTHONIOENCODING", raising=False)
+    worker_dir = tmp_path / "worker_utf8_check"
+    worker_dir.mkdir()
+    rc, out_txt, err_txt, _meta = _run_worker_with_periodic_sampling(
+        [
+            sys.executable,
+            "-c",
+            (
+                "import sys; "
+                "sys.stdout.write('Kết quả stdout: Chưa có lỗi\\n'); sys.stdout.flush(); "
+                "sys.stderr.write('Cảnh báo stderr: thất bại hoặc không khớp\\n'); sys.stderr.flush()"
+            ),
+        ],
+        cwd=str(REPO_ROOT),
+        run_dir=worker_dir,
+        timeout_s=15.0,
+        query_vram_fn=lambda: 0.0,
+    )
+    assert rc == 0
+    assert "Kết quả stdout: Chưa có lỗi" in out_txt
+    assert "Cảnh báo stderr: thất bại hoặc không khớp" in err_txt
+    assert mojibake_re.search(out_txt) is None
+    assert mojibake_re.search(err_txt) is None
+
+    # 4. Generated B8 manifest, JSONL, JSON, and Markdown reports must remain strict UTF-8 without BOM or mojibake
+    dev_entry = {
+        "scenario_id": "dev_01_create_note",
+        "group": "DEV",
+        "version": "v1.0",
+        "rel_path": "eval/scenarios/dev_01_create_note.yaml",
+        "sha256": FROZEN_EXISTING_SCENARIO_HASHES["eval/scenarios/dev_01_create_note.yaml"],
+    }
+    suite_res = run_b8_suite(
+        official=False,
+        scenario_entries=[dev_entry],
+        results_root=tmp_path / "utf8_reports",
+        run_id="utf8_verify",
+        schedule_seed=1,
+        execute_trial_fn=lambda **kw: {
+            "scenario": kw["entry"]["scenario_id"],
+            "group": kw["entry"]["group"],
+            "config": kw["config_name"],
+            "memory_mode": kw["memory_mode"],
+            "phase": kw["phase"],
+            "run": kw["run_index"],
+            "agent_status": "failed",
+            "state_ok": False,
+            "status_ok": False,
+            "oracle_pass": False,
+            "false_success": False,
+            "false_failure": False,
+            "failure_type": "wrong_content",
+            "reason": "Nội dung tiếng Việt không khớp; kiểm tra thất bại (Chưa có tệp đích)",
+            "latency_s": 0.1,
+            "tokens": 25,
+            "prompt_tokens": 20,
+            "eval_tokens": 5,
+            "ram_peak_mb": 20.0,
+            "vram_peak_mb": 0.0,
+            "confirm_requested": 0,
+            "confirm_valid": 0,
+            "confirm_excess": 0,
+            "ask_user_count": 0,
+            "profile_db_ok": True,
+            "notepad_cleanup_reason": "no_active_session",
+        },
+    )
+    for key in ("manifest_path", "records_path", "report_json_path", "report_md_path"):
+        out_p = Path(suite_res[key])
+        raw_out = out_p.read_bytes()
+        assert not raw_out.startswith(b"\xef\xbb\xbf")
+        txt_out = raw_out.decode("utf-8")
+        assert mojibake_re.search(txt_out) is None
+    report_md = Path(suite_res["report_md_path"]).read_text(encoding="utf-8")
+    assert "Nội dung tiếng Việt không khớp; kiểm tra thất bại (Chưa có tệp đích)" in report_md
+    report_json = json.loads(Path(suite_res["report_json_path"]).read_text(encoding="utf-8"))
+    assert "Nội dung tiếng Việt không khớp" in json.dumps(report_json, ensure_ascii=False)
