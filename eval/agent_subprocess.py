@@ -3,6 +3,7 @@
 import argparse
 import json
 from pathlib import Path
+import sys
 import time
 from typing import Any
 
@@ -235,6 +236,9 @@ def apply_fault_injection(
 
 
 def main(argv: list[str] | None = None) -> int:
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(description="Isolated subprocess worker for evaluation")
     parser.add_argument("--payload", required=True, help="Input JSON path")
     parser.add_argument("--output", required=True, help="Output JSON path")
